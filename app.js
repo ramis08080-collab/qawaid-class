@@ -22,7 +22,7 @@ const LEVELS = [
 const LV = n => LEVELS.find(L => L.n === n);
 const CR = id => COURSES.find(c => c.id === id);
 const lvName = n => { const L = LV(n); return L ? `${CR(L.c).title} · уровень ${L.num}` : 'Уровень ' + n };
-const VER = 25;
+const VER = 26;
 
 /* ===== утилиты ===== */
 const $ = id => document.getElementById(id);
@@ -514,8 +514,8 @@ function lessonView() {
    <div class="card" style="margin-top:14px">${l.theory.map(t => `<p>${arw(t)}</p>`).join('')}</div>${terms}${exs}${sharh}${tables}${vs}${ayat}${wr}
    <div class="card sticky-act" style="margin-top:14px">
     ${sarf && !l.final ? `<div class="steps">
-      <div class="step"><div class="sn ${pdone ? 'ok' : ''}">${pdone ? '✓' : '1'}</div><div class="sb"><b>Шаг 1. Упражнения</b><span class="mut small">${pdone ? `Пройдено · лучший результат ${pbest}%` : pbest ? `Лучший результат ${pbest}% · нужно ${PRACT}%` : `Тренировка: ${[(l.terms || []).length ? 'термины' : '', l.questions.some(q => rootItem(q)) ? 'корень' : '', pronTables(l).length ? 'таблица' : '', 'вопросы'].filter(Boolean).join(', ')}. Нужно ${PRACT}% верных`}</span></div><button class="btn ${topen ? 'alt' : ''} sm" data-quiz="practice">${pdone ? 'Повторить' : 'Начать'}</button></div>
-      <div class="step ${topen ? '' : 'off'}"><div class="sn ${p?.passed ? 'ok' : ''}">${p?.passed ? '✓' : topen ? '2' : '🔒'}</div><div class="sb"><b>Шаг 2. Тест</b><span class="mut small">${topen ? `${need} вопросов${pronTables(l).length ? ' и таблица' : ''}, без подсказок. Нужно ${pass}% — и откроется следующий урок` : 'Откроется после упражнений'}</span></div><button class="btn ${topen ? '' : 'alt'} sm" data-quiz="test" ${topen ? '' : 'data-locked="1"'}>${p?.passed ? 'Ещё раз' : 'Начать'}</button></div></div>
+      <div class="step"><div class="sn ${pdone ? 'ok' : ''}">${pdone ? '✓' : '1'}</div><div class="sb"><b>Шаг 1. Упражнения</b><span class="mut small">${pdone ? `Пройдено · лучший результат ${pbest}%` : pbest ? `Лучший результат ${pbest}% · нужно ${PRACT}%` : `Тренировка: ${[(l.terms || []).length ? 'термины' : '', l.questions.some(q => rootItem(q)) ? 'корень' : '', pronTables(l).length ? 'таблица' : '', (l.drills || []).some(d => d.t === 'pairs') ? 'пары' : '', (l.drills || []).some(d => d.t === 'sort') ? 'группы' : '', (l.drills || []).some(d => d.t === 'fill') ? 'цепочка форм' : '', 'вопросы'].filter(Boolean).join(', ')}. Нужно ${PRACT}% верных`}</span></div><button class="btn ${topen ? 'alt' : ''} sm" data-quiz="practice">${pdone ? 'Повторить' : 'Начать'}</button></div>
+      <div class="step ${topen ? '' : 'off'}"><div class="sn ${p?.passed ? 'ok' : ''}">${p?.passed ? '✓' : topen ? '2' : '🔒'}</div><div class="sb"><b>Шаг 2. Тест</b><span class="mut small">${topen ? `${need} вопросов${pronTables(l).length || (l.drills || []).some(d => d.t === 'fill') || l.review ? ' и таблица' : ''}, без подсказок. Нужно ${pass}% — и откроется следующий урок` : 'Откроется после упражнений'}</span></div><button class="btn ${topen ? '' : 'alt'} sm" data-quiz="test" ${topen ? '' : 'data-locked="1"'}>${p?.passed ? 'Ещё раз' : 'Начать'}</button></div></div>
      <p class="mut small" style="margin:.6em 0 0">Упражнения: 1 очко за верный ответ (до 30 в день на урок). Тест: 2 очка за ответ раз в день, +50 за первое прохождение.</p>`
     : `<div class="row" style="gap:10px">${l.final ? '' : `<button class="btn alt" data-quiz="practice">Упражнения · ${Math.min(20, l.questions.length)} вопросов</button>`}
     <button class="btn" data-quiz="test">${l.final ? 'Экзамен' : 'Тест'} · ${need} вопросов</button></div>
@@ -530,13 +530,17 @@ async function startQuiz(kind) {
   const sarf = isSarf(lv), quiet = sarf && kind === 'test';
   let extra = [], cards = [], want = kind === 'test' ? l.test_n : 20;
   if (sarf) {
-    const tb = shuf(pronTables(l))[0];   // один кусок таблицы спряжения
-    if (tb) { extra.push(tb); if (kind !== 'test') want = Math.max(8, want - tb.rows.length) }
+    const src = l.review ? covered(lv, l) : [l];   // проверочный урок берёт задания пройденных уроков
+    const tb = shuf(src.flatMap(x => pronTables(x).concat(fillDrills(x))))[0];   // таблица спряжения или цепочка форм
+    if (tb) extra.push(tb);
+    if (kind !== 'test') { const g = shuf(src.flatMap(gameDrills))[0]; if (g) extra.push(g) }   // пары или группы — только в упражнениях
+    if (kind !== 'test') want = Math.max(8, want - extra.reduce((a, x) => a + units(x), 0));
     if (kind !== 'test') cards = (l.terms || []).map(t => ({ t: 'card', ar: t.ar, ru: t.ru }));
   }
   const even = k => { const g = {}; shuf(l.questions).forEach(q => (g[q.kind] = g[q.kind] || []).push(q)); const ks = shuf(Object.keys(g)), out = []; for (let i = 0; out.length < k && ks.some(x => g[x].length); i++) { const a = g[ks[i % ks.length]]; if (a.length) out.push(a.pop()) } return shuf(out) };   // поровну из всех тем урока
   const pick0 = l.review ? mix(want) : quiet ? even(want) : shuf(l.questions).slice(0, want);
-  const pick = cards.concat(extra.length ? pick0.slice(0, Math.ceil(pick0.length / 2)).concat(extra, pick0.slice(Math.ceil(pick0.length / 2))) : pick0).map(q => q.t ? q : (sarf && rootItem(q)) || q);
+  const cut = [Math.ceil(pick0.length / 3), Math.ceil(pick0.length * 2 / 3)];
+  const pick = cards.concat(extra.length === 2 ? pick0.slice(0, cut[0]).concat(extra[0], pick0.slice(cut[0], cut[1]), extra[1], pick0.slice(cut[1])) : extra.length ? pick0.slice(0, Math.ceil(pick0.length / 2)).concat(extra, pick0.slice(Math.ceil(pick0.length / 2))) : pick0).map(q => q.t ? q : (sarf && rootItem(q)) || q);
   Q = { kind, lv, n, quiet, rev: [], list: pick.map(q => q.options ? ({ ...q, order: shuf(q.options.map((_, i) => i)) }) : q), at: 0, ok: 0, first: 0, ans: null, pick: null, log: [], tok: isT() ? Promise.resolve(null) : API.start(`${kind}:${lv}.${n}`).catch(e => { fail(e); return null }) };
   $('ov').classList.add('show'); drawQ();
 }
@@ -608,6 +612,46 @@ function pronTables(l) {
   }
   return out;
 }
+const mkTable = (title, col, rows) => { const bank = shuf([...new Set(rows.map(r => r.f))]); return { t: 'table', title, col, rows, bank, fill: rows.map(() => null), bad: rows.map(() => false), cur: 0 } };
+// цепочки форм из l.drills: [подпись, вид формы, форма]
+const fillDrills = l => (l.drills || []).filter(d => d.t === 'fill').map(d => mkTable(d.title, '', shuf(d.rows.map(r => ({ pr: r[0], ru: r[1], f: r[2] }))).sort((a, b) => d.rows.findIndex(r => r[2] === a.f) - d.rows.findIndex(r => r[2] === b.f))));
+// пары и группы из l.drills
+function gameDrills(l) {
+  return (l.drills || []).map(d => {
+    if (d.t === 'pairs') { const used = new Set(), it = []; for (const p of shuf(d.items)) { if (it.length < 5 && !used.has(p[1])) { used.add(p[1]); it.push(p) } } return it.length >= 4 ? { t: 'pairs', title: d.title, left: it.map(p => p[0]), right: shuf(it.map(p => p[1])), map: Object.fromEntries(it), done: [], bad: [], sel: null, miss: null } : null }
+    if (d.t === 'sort') { const it = shuf(d.items).slice(0, 8); return { t: 'sort', title: d.title, groups: d.groups, items: it, cur: 0, bad: it.map(() => false), miss: null } }
+    return null;
+  }).filter(Boolean);
+}
+const units = x => x.t === 'table' ? x.rows.length : x.t === 'pairs' ? x.left.length : x.t === 'sort' ? x.items.length : 1;
+const covered = (lv, l) => { const ls = D.content[lv].lessons, prev = ls.filter(x => x.review && x.n < l.n).map(x => x.n).pop() || 0; return ls.filter(x => x.n > prev && x.n < l.n) };
+function drawPairs(q) {
+  const done = Q.ans != null;
+  $('ov').innerHTML = `<div class="qz">${qtop()}<div class="qask">${arw(q.title)}</div>
+   <div class="pairs" dir="rtl"><div>${q.left.map((w, i) => `<button class="opt ar ${q.done.includes(w) ? (q.bad.includes(w) ? 'wrong' : 'good') : q.sel === i ? 'sel' : ''} ${q.miss && q.miss[0] === i ? 'wrong' : ''}" data-pl="${i}" ${q.done.includes(w) ? 'disabled' : ''}>${esc(w)}</button>`).join('')}</div>
+   <div>${q.right.map((w, i) => `<button class="opt ar ${q.done.some(x => q.map[x] === w) ? 'good' : ''} ${q.miss && q.miss[1] === i ? 'wrong' : ''}" data-pr="${i}" ${q.done.some(x => q.map[x] === w) ? 'disabled' : ''}>${esc(w)}</button>`).join('')}</div></div>
+   <div class="fb">${done ? `<div class="fbbox ${q.bad.length ? 'w' : 'g'}">${q.bad.length ? 'Красным отмечены слова, где была ошибка.' : 'Все пары собраны без ошибок!'}</div>${nextBtn()}` : `<p class="mut small" style="text-align:center">Нажмите слово, затем его пару.</p>`}</div></div>`;
+}
+function pairTap(side, i) {
+  const q = Q.list[Q.at]; if (Q.ans != null || q.t !== 'pairs') return; q.miss = null;
+  if (side === 'l') { q.sel = i; return drawPairs(q) }
+  if (q.sel == null) return; const w = q.left[q.sel];
+  if (q.map[w] === q.right[i]) { q.done.push(w); q.sel = null; if (q.done.length === q.left.length) { q.left.forEach(x => { Q.first++; if (!q.bad.includes(x)) Q.ok++ }); Q.ans = true } }
+  else { if (!q.bad.includes(w)) q.bad.push(w); q.miss = [q.sel, i] }
+  drawPairs(q);
+}
+function drawSort(q) {
+  const done = Q.ans != null, it = q.items[q.cur];
+  $('ov').innerHTML = `<div class="qz">${qtop()}<div class="qask">${arw(q.title)}${done ? '' : ` · ${q.cur + 1} из ${q.items.length}`}</div>
+   ${done ? `<div class="sres">${q.items.map((x, i) => `<div class="${q.bad[i] ? 'bad' : 'good'}"><span class="ar">${esc(x[0])}</span><span class="ar">${esc(q.groups[x[1]])}</span></div>`).join('')}</div>` : `<div class="ar qbig" style="font-size:clamp(32px,8vw,48px)">${esc(it[0])}</div><div class="bank two" dir="rtl">${q.groups.map((g, i) => `<button class="opt ar ${q.miss === i ? 'wrong' : ''}" data-sg="${i}">${esc(g)}</button>`).join('')}</div>`}
+   <div class="fb">${done ? `<div class="fbbox ${q.bad.some(Boolean) ? 'w' : 'g'}">${q.bad.some(Boolean) ? 'Красным отмечены глаголы, где была ошибка.' : 'Всё разложено без ошибок!'}</div>${nextBtn()}` : ''}</div></div>`;
+}
+function sortTap(i) {
+  const q = Q.list[Q.at]; if (Q.ans != null || q.t !== 'sort') return;
+  if (q.items[q.cur][1] === i) { q.miss = null; q.cur++; if (q.cur >= q.items.length) { q.items.forEach((x, j) => { Q.first++; if (!q.bad[j]) Q.ok++ }); Q.ans = true } }
+  else { q.bad[q.cur] = true; q.miss = i }
+  drawSort(q);
+}
 const qtop = () => `<div class="qtop"><button class="x" data-act="close" aria-label="Закрыть">×</button><div class="prog"><i style="width:${Q.at / Q.list.length * 100}%"></i></div><span class="small mut">${Q.at + 1}/${Q.list.length}</span></div>`;
 const nextBtn = (on = true) => `<button class="btn" style="width:100%" data-act="next" ${on ? '' : 'disabled'}>${Q.at + 1 < Q.list.length ? 'Дальше' : 'Завершить'}</button>`;
 function drawCard(q) {
@@ -626,7 +670,7 @@ function drawRoot(q) {
 const rootOk = q => q.sel.slice().sort((a, b) => a - b).map(j => nrm(q.cl[j].c)).join('') === q.root.map(nrm).join('');
 function drawTable(q) {
   const full = q.fill.every(x => x != null), done = Q.ans != null;
-  $('ov').innerHTML = `<div class="qz">${qtop()}<div class="qask">Заполните таблицу: ${arw(q.title)} · ${arw(q.col)}</div>
+  $('ov').innerHTML = `<div class="qz">${qtop()}<div class="qask">${q.col ? 'Заполните таблицу: ' : ''}${arw(q.title)}${q.col ? ' · ' + arw(q.col) : ''}</div>
    <table class="ftab"><tbody>${q.rows.map((r, i) => `<tr><td class="ar">${esc(r.pr)}</td><td class="mut small">${esc(r.ru)}</td><td><button class="cell ar ${!done && i === q.cur ? 'cur' : ''} ${done ? (q.fill[i] === r.f && !q.bad[i] ? 'good' : 'wrong') : q.fill[i] ? 'has' : ''}" data-cell="${i}" ${done || !Q.quiet ? 'disabled' : ''}>${q.fill[i] ? esc(done ? r.f : q.fill[i]) : '&nbsp;'}</button></td></tr>`).join('')}</tbody></table>
    ${done ? '' : `<div class="bank" dir="rtl">${q.bank.map((f, i) => `<button class="opt ar ${q.miss === i ? 'wrong' : ''}" data-bk="${i}">${esc(f)}</button>`).join('')}</div>`}
    <div class="fb">${done ? (Q.quiet ? '' : `<div class="fbbox ${q.bad.some(Boolean) ? 'w' : 'g'}">${q.bad.some(Boolean) ? 'Красным отмечены формы, где была ошибка.' : 'Таблица заполнена без ошибок!'}</div>`) + nextBtn() : Q.quiet ? nextBtn(full) : `<p class="mut small" style="text-align:center">Выберите форму для выделенной строки.</p>`}</div></div>`;
@@ -638,7 +682,7 @@ function bankTap(i) {
   else { q.bad[q.cur] = true; q.miss = i }
   drawTable(q);
 }
-function tableScore(q) { q.rows.forEach((r, i) => { const ok = q.fill[i] === r.f && !q.bad[i]; Q.first++; if (ok) Q.ok++; else if (Q.quiet) Q.rev.push({ prompt: `${q.title} · ${q.col}`, ar: r.pr, yours: q.fill[i], right: r.f }) }) }
+function tableScore(q) { q.rows.forEach((r, i) => { const ok = q.fill[i] === r.f && !q.bad[i]; Q.first++; if (ok) Q.ok++; else if (Q.quiet) Q.rev.push({ prompt: q.col ? `${q.title} · ${q.col}` : `${q.title}${r.ru ? ' · ' + r.ru : ''}`, ar: r.pr, yours: q.fill[i], right: r.f }) }) }
 // тест сарфа: ответ принимается без подсказки, разбор — в конце
 function commitQuiet() {
   const q = Q.list[Q.at];
@@ -654,6 +698,8 @@ function drawQ() {
   if (q.t === 'card') return drawCard(q);
   if (q.t === 'root') return drawRoot(q);
   if (q.t === 'table') return drawTable(q);
+  if (q.t === 'pairs') return drawPairs(q);
+  if (q.t === 'sort') return drawSort(q);
   if (Q.quiet) { $('ov').innerHTML = `<div class="qz">${qtop()}<div class="qask">${arw(q.prompt)}</div>${q.ar ? `<div class="ar qbig">${esc(q.ar)}</div>` : ''}<div class="opts">${q.order.map(i => `<button class="opt ${isAr(q.options[i]) ? 'ar' : ''} ${Q.pick === i ? 'sel' : ''}" data-o="${i}">${isAr(q.options[i]) ? esc(q.options[i]) : arw(q.options[i])}</button>`).join('')}</div><div class="fb">${nextBtn(Q.pick != null)}</div></div>`; return }
   const opts = q.order.map(i => `<button class="opt ${isAr(q.options[i]) ? 'ar' : ''}" data-o="${i}">${isAr(q.options[i]) ? esc(q.options[i]) : arw(q.options[i])}</button>`).join('');
   let fb = '';
@@ -718,6 +764,9 @@ document.addEventListener('click', async e => {
     else if (d.goal) { await API.setGoal(+d.goal); D.me = await API.me(D.me.id); await refreshSrs(); U.goalEdit = false; render() }
     else if (d.o != null && Q && Q.ans == null) answer(+d.o);
     else if (d.bk != null && Q) bankTap(+d.bk);
+    else if (d.pl != null && Q) pairTap('l', +d.pl);
+    else if (d.pr != null && Q) pairTap('r', +d.pr);
+    else if (d.sg != null && Q) sortTap(+d.sg);
     else if (d.cell != null && Q && Q.quiet) { Q.list[Q.at].cur = +d.cell; drawQ() }
     else if (d.lt != null && Q && Q.ans == null) { const q = Q.list[Q.at], j = +d.lt, k = q.sel.indexOf(j); if (k >= 0) q.sel.splice(k, 1); else if (q.sel.length < q.root.length) q.sel.push(j); drawQ() }
     else if (d.act === 'check' && Q) { const q = Q.list[Q.at]; Q.ans = rootOk(q); Q.first += q.rep ? 0 : 1; if (!q.rep) { if (Q.ans) Q.ok++; Q.log.push({ id: q.id, ok: Q.ans }) } if (!Q.ans && !q.rep) Q.list.push({ ...q, rep: true, sel: [] }); drawQ() }

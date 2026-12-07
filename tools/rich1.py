@@ -513,3 +513,38 @@ def apply_bayts(lessons):
             continue
         s = next(L for L in lessons if L['n'] == n)['sharh'][i]
         s['body'] = [t.replace(old, new) for t in s['body']]
+
+
+# ===== Тренажёр: пары, группы, цепочки (всё берётся из уже имеющегося материала уроков) =====
+def apply_drills(lessons, verbs):
+    import re
+    L = {l['n']: l for l in lessons}
+    # урок 2: слово ↔ вес (из вопросов урока)
+    seen, pairs = set(), []
+    for q in L[2]['questions']:
+        if q.get('kind') == 'wazn' and q.get('ar') and q['ar'] not in seen:
+            seen.add(q['ar']); pairs.append([q['ar'], q['options'][q['answer']]])
+    L[2]['drills'] = [dict(t='pairs', title='Соедините слово и его вес', items=pairs)]
+    # урок 8: глагол → баб (из списка глаголов курса и таблицы шести бабов)
+    groups = [r[1] for r in L[8]['tables'][0]['rows']]
+    L[8]['drills'] = [dict(t='sort', title='К какому бабу относится глагол?', groups=groups,
+                           items=[[v['madi'] + ' ' + v['mudari'], v['bab'] - 1] for v in verbs if v.get('bab')])]
+    # урок 12: таблица запрещения (формы из таблицы урока 11)
+    t11 = L[11]['tables'][0]
+    L[12]['tables'] = [dict(title='لَا تَكْتُبْ и لَا تَجْلِسْ', head=['Местоимение', 'Перевод', 'Нахй'], rows=[[r[0], r[1], r[3]] for r in t11['rows']])]
+    # урок 13: мади → мудари и масдар, по три глагола
+    rows = L[13]['tables'][0]['rows']
+    L[13]['drills'] = [dict(t='fill', title="Мудари' и масдар", rows=[x for r in rows[i:i + 3] for x in ([r[0], "мудари'", r[1]], [r[0], 'масдар', r[2]])])
+                       for i in range(0, len(rows) - 2, 3)]
+    # урок 14: фа'иль и маф'уль (только глаголы, у которых есть оба)
+    rows = [r for r in L[14]['tables'][0]['rows'] if '—' not in r[1:]]
+    L[14]['drills'] = [dict(t='fill', title="Фа'иль и маф'уль", rows=[x for r in rows[i:i + 3] for x in ([r[0], "фа'иль", r[1]], [r[0], "маф'уль", r[2]])])
+                       for i in range(0, len(rows) - 2, 3)]
+    # урок 15: тасриф истилахи одного глагола (из цепочек урока)
+    dr = []
+    for verb, chain in L[15]['tables'][0]['rows']:
+        m = re.match(r'^(\S+) (\S+) (\S+) فَهُوَ (\S+?)(?: وَذَاكَ (\S+?))?، الأَمْرُ مِنْهُ (\S+?)، وَالنَّهْيُ عَنْهُ (لَا \S+)$', chain)
+        assert m, chain
+        r = [["мудари'", m.group(2)], ['масдар', m.group(3)], ["фа'иль", m.group(4)]] + ([["маф'уль", m.group(5)]] if m.group(5) else []) + [['амр', m.group(6)], ['нахй', m.group(7)]]
+        dr.append(dict(t='fill', title='Тасриф истилахи: ' + verb, rows=[['', a, b] for a, b in r]))
+    L[15]['drills'] = dr

@@ -290,8 +290,9 @@ def build():
             'test_n': 40 if L.get('final') else (20 if L.get('review') else 10), 'questions': qs})
     from sharhq import add_review_sharh
     add_review_sharh(out['lessons'], SQ, 1)
-    from rich1 import apply_rich
+    from rich1 import apply_rich, apply_drills
     apply_rich(out['lessons'])
+    apply_drills(out['lessons'], out['verbs'])
     return out
 
 if __name__ == '__main__':
