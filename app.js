@@ -18,12 +18,14 @@ const isAr = s => /[؀-ۿ]/.test(s) && !/[a-zа-яё]/i.test(s);
 const arw = s => esc(s).replace(/([؀-؋؍-ۿ][؀-؋؍-ۿً-ْ .…"]*[؀-؋؍-ۿً-ْ])/g, '<span class="ar inl">$1</span>');
 const shuf = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0;[a[i], a[j]] = [a[j], a[i]] } return a };
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' });
+const addDays = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10) };
+const GOALS = [10, 15, 20, 30];
 let tt; const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 3200) };
 const fail = e => { console.error(e); toast(e?.message || 'Ошибка. Попробуйте ещё раз') };
 const plural = (n, a, b, c) => { const m = n % 10, h = n % 100; return n + ' ' + (m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 10 || h >= 20) ? b : c) };
 
 /* ===== данные ===== */
-const D = { user: null, me: null, group: null, prog: [], content: {}, groups: [], members: [], mprog: [], board: [] };
+const D = { user: null, me: null, group: null, prog: [], srs: [], dailyDone: false, content: {}, groups: [], members: [], mprog: [], board: [] };
 const U = { tab: 'home', auth: 'login', authErr: '', level: 1, lesson: null, grp: null, period: 'week', plevel: 1 };
 
 /* ===== сервер: Supabase или демо ===== */
@@ -50,15 +52,22 @@ function sbApi() {
       const m = ok(await sb.from('group_members').select('student_id,joined_at,profiles(id,full_name,xp,streak,last_active)').eq('group_id', g));
       const ids = m.map(x => x.student_id);
       const p = ids.length ? ok(await sb.from('lesson_progress').select('*').in('student_id', ids)) : [];
-      return { members: m.map(x => ({ ...x.profiles, joined_at: x.joined_at })), prog: p };
+      const dl = ids.length ? ok(await sb.from('daily_log').select('student_id').in('student_id', ids).eq('day', today())) : [];
+      return { members: m.map(x => ({ ...x.profiles, joined_at: x.joined_at, daily_today: dl.some(y => y.student_id === x.student_id) })), prog: p };
     },
     async removeMember(g, sid) { ok(await sb.from('group_members').delete().eq('group_id', g).eq('student_id', sid)) },
+    async srs(uid) { return ok(await sb.from('question_progress').select('qid,stage,interval_days,due,lapses').eq('student_id', uid)).map(r => ({ qid: r.qid, stage: r.stage, ivl: r.interval_days, due: r.due, lapses: r.lapses })) },
+    async dailyDone(uid) { return ok(await sb.from('daily_log').select('day').eq('student_id', uid).eq('day', today())).length > 0 },
+    async record(items) { ok(await sb.rpc('record_answers', { p_items: items })) },
+    async setGoal(g) { ok(await sb.rpc('set_daily_goal', { p_goal: g })) },
+    async daily(tok, items) { return ok(await sb.rpc('daily_submit', { p_token: tok, p_items: items })) },
   };
 }
 function demoApi() {
   const K = 'sarf_demo';
   const load = () => { try { return JSON.parse(localStorage.getItem(K)) || null } catch (e) { return null } };
   let S = load() || { users: [], groups: [], members: [], prog: [], xp: [], sessions: [], cur: null };
+  S.srs = S.srs || []; S.daily = S.daily || [];
   const save = () => localStorage.setItem(K, JSON.stringify(S));
   const uid = () => { if (!S.cur) throw new Error('Нужно войти'); return S.cur };
   const prof = id => S.users.find(u => u.id === id);
@@ -69,7 +78,14 @@ function demoApi() {
     const y = new Date(Date.now() - 864e5).toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' });
     p.streak = p.last_active === d ? p.streak : p.last_active === y ? p.streak + 1 : 1; p.last_active = d; p.xp += amt;
   };
-  const pub = p => p && ({ id: p.id, full_name: p.full_name, role: p.role, xp: p.xp, streak: p.streak, last_active: p.last_active });
+  const pub = p => p && ({ id: p.id, full_name: p.full_name, role: p.role, xp: p.xp, streak: p.streak, last_active: p.last_active, daily_goal: p.daily_goal || 15 });
+  const stage = iv => iv < 3 ? 1 : iv < 7 ? 2 : iv < 14 ? 3 : iv < 30 ? 4 : 5;
+  const record = (u, items) => { const d = today();
+    for (const it of items) { if (!/^[1-4]\.\d{1,2}\.\d{1,3}$/.test(it.id)) continue;
+      let r = S.srs.find(x => x.student_id === u && x.qid === it.id);
+      if (!r) { const iv = it.ok ? 3 : 1; S.srs.push({ student_id: u, qid: it.id, ivl: iv, stage: stage(iv), due: addDays(d, iv), lapses: it.ok ? 0 : 1 }) }
+      else if (it.ok) { if (r.due > d) continue; r.ivl = Math.min(180, r.ivl * 2); r.due = addDays(d, r.ivl); r.stage = stage(r.ivl) }
+      else { r.ivl = Math.max(1, Math.floor(r.ivl / 4)); r.due = addDays(d, 1); r.lapses++; r.stage = stage(r.ivl) } } };
   return {
     async session() { return S.cur ? { id: S.cur, email: prof(S.cur)?.email } : null },
     async signUp(name, email, pass) {
@@ -114,8 +130,20 @@ function demoApi() {
     },
     async groups(id) { return S.groups.filter(g => g.teacher_id === id) },
     async createGroup(name, id) { const g = { id: rid(), name, teacher_id: id, invite_code: rid().slice(0, 6).toUpperCase(), level: 1, created_at: new Date().toISOString() }; S.groups.push(g); save(); return g },
-    async members(g) { const m = S.members.filter(x => x.group_id === g); return { members: m.map(x => ({ ...pub(prof(x.student_id)), joined_at: x.joined_at })), prog: S.prog.filter(p => m.some(x => x.student_id === p.student_id)) } },
+    async members(g) { const m = S.members.filter(x => x.group_id === g); return { members: m.map(x => ({ ...pub(prof(x.student_id)), joined_at: x.joined_at, daily_today: S.daily.some(y => y.student_id === x.student_id && y.day === today()) })), prog: S.prog.filter(p => m.some(x => x.student_id === p.student_id)) } },
     async removeMember(g, sid) { S.members = S.members.filter(m => !(m.group_id === g && m.student_id === sid)); save() },
+    async srs(id) { return S.srs.filter(r => r.student_id === id) },
+    async dailyDone(id) { return S.daily.some(x => x.student_id === id && x.day === today()) },
+    async record(items) { record(uid(), items); save() },
+    async setGoal(g) { if (!GOALS.includes(g)) throw new Error('Недопустимые данные'); prof(uid()).daily_goal = g; save() },
+    async daily(tok, items) {
+      const u = uid(), s = S.sessions.find(x => x.id === tok && x.student_id === u && !x.used && x.key === 'daily');
+      if (!s) throw new Error('Сессия устарела. Начните заново'); s.used = true;
+      if ((Date.now() - s.at) / 1000 < items.length * 1.5) { save(); throw new Error('Слишком быстро — ответы не засчитаны') }
+      record(u, items); const d = today(); let got = 0, first = false;
+      if (!S.daily.some(x => x.student_id === u && x.day === d)) { S.daily.push({ student_id: u, day: d, goal: prof(u).daily_goal || 15, n: items.length, ok: items.filter(i => i.ok).length }); first = true; got = 50; grant(u, 'norm', d, 50) }
+      save(); return { xp: got, first };
+    },
   };
 }
 
@@ -124,7 +152,7 @@ const isT = () => D.me?.role === 'teacher';
 async function loadLevel(n) {
   if (D.content[n]) return D.content[n];
   const L = LEVELS.find(l => l.n === n); if (!L?.file) return null;
-  const r = await fetch(L.file + '?v=12'); D.content[n] = await r.json(); return D.content[n];
+  const r = await fetch(L.file + '?v=13'); D.content[n] = await r.json(); return D.content[n];
 }
 async function boot() {
   try {
@@ -133,7 +161,7 @@ async function boot() {
     D.me = await API.me(D.user.id);
     for (const L of LEVELS) if (L.file) await loadLevel(L.n);
     if (isT()) { D.groups = await API.groups(D.me.id); if (!U.grp && D.groups[0]) U.grp = D.groups[0].id; if (U.grp) await loadMembers(); if (!['groups', 'progress', 'rating', 'lessons'].includes(U.tab)) U.tab = 'groups' }
-    else { D.group = await API.myGroup(D.me.id); D.prog = await API.progress(D.me.id); if (D.group) D.board = await API.board(U.period) }
+    else { D.group = await API.myGroup(D.me.id); D.prog = await API.progress(D.me.id); D.srs = await API.srs(D.me.id); D.dailyDone = await API.dailyDone(D.me.id); if (D.group) D.board = await API.board(U.period) }
     $('me').textContent = D.me.full_name + (isT() ? ' · учитель' : ''); $('logout').hidden = false;
     render();
   } catch (e) { fail(e); $('app').innerHTML = '<div class="loading">Не удалось загрузить данные. Обновите страницу.</div>' }
@@ -146,6 +174,27 @@ const lastN = lv => D.content[lv]?.lessons.length || 0;
 const opened = (lv, n) => isT() || (n === 1 ? (lv === 1 || !!pr(lv - 1, lastN(lv - 1))?.passed) : !!pr(lv, n - 1)?.passed);
 function nextLesson() { for (const L of LEVELS) { const c = D.content[L.n]; if (!c) continue; const l = c.lessons.find(l => !pr(L.n, l.n)?.passed && opened(L.n, l.n)); if (l) return { lv: L.n, ...l } } return null }
 function curLevel() { const nx = nextLesson(); return nx ? nx.lv : Math.max(...LEVELS.filter(L => D.content[L.n]).map(L => L.n)) }
+
+/* ===== повторение дня ===== */
+let QIDX = null;
+function qIndex() { if (!QIDX) { QIDX = new Map(); for (const L of LEVELS) for (const l of (D.content[L.n]?.lessons || [])) for (const q of l.questions) QIDX.set(q.id, q) } return QIDX }
+function dailyPlan() {
+  const goal = D.me.daily_goal || 15, d = today(), idx = qIndex();
+  const due = D.srs.filter(r => r.due <= d && idx.has(r.qid)).sort((a, b) => b.lapses - a.lapses || (a.due < b.due ? -1 : 1));
+  const seen = new Set(D.srs.map(r => r.qid)); let fresh = [];
+  for (const p of D.prog) if (p.passed || p.practiced) { const l = D.content[p.level]?.lessons.find(x => x.n === p.lesson); if (l && !l.review) fresh = fresh.concat(l.questions.filter(q => !seen.has(q.id))) }
+  const list = due.slice(0, goal).map(r => idx.get(r.qid)).concat(shuf(fresh)).slice(0, goal);
+  return { goal, due: due.length, list };
+}
+function dailyCard() {
+  const pl = dailyPlan(), g = pl.goal;
+  const goals = GOALS.map(x => `<button class="chip ${x === g ? 'on' : ''}" data-goal="${x}">${x}</button>`).join('');
+  const body = pl.list.length < 3 ? '<p class="mut">Пройдите упражнения первого урока — и здесь появится ежедневное повторение.</p>'
+    : `<p class="mut" style="margin:.2em 0 12px">${D.dailyDone ? 'Норма на сегодня выполнена ✓ Можно повторить ещё.' : 'Вопросы из пройденного: сначала те, где были ошибки и подошёл срок.'} К повторению сегодня: <b>${pl.due}</b>.</p>
+       <button class="btn ${D.dailyDone ? 'alt' : ''}" data-daily="1">${D.dailyDone ? 'Повторить ещё' : 'Начать'} · ${plural(pl.list.length, 'вопрос', 'вопроса', 'вопросов')}</button>`;
+  return `<div class="card" style="margin-top:16px"><h3>Повторение дня ${D.dailyDone ? '<span class="tag ok">✓ +50</span>' : ''}</h3>${body}
+    <div class="row" style="margin-top:12px;align-items:center"><span class="mut small">Норма в день:</span>${goals}</div></div>`;
+}
 
 /* ===== экраны ===== */
 const NAV = { st: [['home', 'Главная'], ['lessons', 'Уроки'], ['rating', 'Рейтинг']], te: [['groups', 'Группы'], ['progress', 'Прогресс'], ['rating', 'Рейтинг'], ['lessons', 'Уроки']] };
@@ -179,10 +228,11 @@ const V = {
     const lv = curLevel(), c = D.content[lv], nx = nextLesson(), done = D.prog.filter(p => p.level === lv && p.passed).length, tot = c?.lessons.length || 1;
     const me = D.board.slice().sort((a, b) => b.xp - a.xp), pos = me.findIndex(x => x.id === D.me.id) + 1;
     return `<section class="cover"><div><div class="mut" style="color:#fff;opacity:.85;font-weight:700">${esc(D.group.name)}</div><h1 style="margin:.2em 0">Уровень ${lv} · ${Math.round(done / tot * 100)}%</h1>
-     <div class="stat"><div><b>${D.me.xp}</b>очков</div><div><b>${D.me.streak || 0}</b>дней подряд</div><div><b>${done}/${tot}</b>уроков</div></div></div>
+     <div class="stat"><div><b>${D.me.xp}</b>очков · ранг ${Math.floor(D.me.xp / 200) + 1}</div><div><b>${D.me.streak || 0}</b>дней подряд</div><div><b>${done}/${tot}</b>уроков</div></div></div>
      <div class="ar big" style="text-align:center">فَعَلَ يَفْعُلُ</div></section>
      ${nx ? `<div class="card" style="margin-top:16px"><div class="mut small">Следующий урок · уровень ${nx.lv}</div><h3 style="margin:.2em 0">${nx.n}. ${arw(nx.title)}</h3><p class="mut" style="margin:.2em 0 12px">${arw(nx.goal)}</p><button class="btn" data-open="${nx.lv}:${nx.n}">Открыть урок</button></div>`
       : `<div class="card" style="margin-top:16px"><h3>Все готовые уровни пройдены! 🎉</h3><p class="mut">Следующий уровень появится здесь, как только будет готов.</p></div>`}
+     ${dailyCard()}
      <div class="card" style="margin-top:16px"><h3>Рейтинг группы за неделю</h3>${boardList(me.slice(0, 5))}${pos > 5 ? `<p class="mut small">Ваше место: ${pos}</p>` : ''}</div>`;
   },
   lessons() {
@@ -204,7 +254,7 @@ const V = {
   groups() {
     return `<h2>Группы</h2><div class="list">${D.groups.map(g => `<div class="item"><div class="grow"><b>${esc(g.name)}</b><div class="mut small">Код для вступления: <b class="code" style="letter-spacing:.12em">${esc(g.invite_code)}</b></div></div><button class="chip ${U.grp === g.id ? 'on' : ''}" data-grp="${g.id}">${U.grp === g.id ? 'Выбрана' : 'Выбрать'}</button></div>`).join('') || '<p class="mut">Групп пока нет.</p>'}</div>
      <form class="form card" id="f-grp" style="margin-top:16px"><h3>Новая группа</h3><div><label for="gn">Название</label><input type="text" id="gn" required placeholder="Например: Сарф · мужской класс"></div><button class="btn">Создать</button></form>
-     ${U.grp ? `<h3 style="margin-top:22px">Ученики (${D.members.length})</h3><div class="list">${D.members.map(m => `<div class="item"><div class="grow"><b>${esc(m.full_name)}</b><div class="mut small">${m.xp} очков · ${D.mprog.filter(p => p.student_id === m.id && p.passed).length} уроков пройдено · был(а) ${m.last_active || '—'}</div></div><button class="btn sm del" data-rm="${m.id}">Убрать</button></div>`).join('') || '<p class="mut">Пока никто не вступил. Отправьте ученикам код группы.</p>'}</div>` : ''}`;
+     ${U.grp ? `<h3 style="margin-top:22px">Ученики (${D.members.length})</h3><div class="list">${D.members.map(m => `<div class="item"><div class="grow"><b>${esc(m.full_name)}</b><div class="mut small">${m.xp} очков · ${D.mprog.filter(p => p.student_id === m.id && p.passed).length} уроков пройдено · серия ${m.streak || 0} · норма сегодня ${m.daily_today ? '✓' : '—'} · был(а) ${m.last_active || '—'}</div></div><button class="btn sm del" data-rm="${m.id}">Убрать</button></div>`).join('') || '<p class="mut">Пока никто не вступил. Отправьте ученикам код группы.</p>'}</div>` : ''}`;
   },
   progress() {
     const lv = U.plevel, c = D.content[lv]; if (!U.grp) return '<p class="mut">Сначала создайте группу.</p>';
@@ -243,7 +293,12 @@ async function startQuiz(kind) {
   const [lv, n] = U.lesson, l = D.content[lv].lessons.find(x => x.n === n);
   const mix = n => { const sh = shuf(l.questions.filter(x => x.kind === 'sharh')).slice(0, Math.round(n / 4)); return shuf(sh.concat(shuf(l.questions.filter(x => x.kind !== 'sharh')).slice(0, n - sh.length))); };
   const pick = l.review ? mix(kind === 'test' ? l.test_n : 20) : shuf(l.questions).slice(0, kind === 'test' ? l.test_n : 20);
-  Q = { kind, lv, n, list: pick.map(q => ({ ...q, order: shuf(q.options.map((_, i) => i)) })), at: 0, ok: 0, first: 0, ans: null, pick: null, tok: isT() ? Promise.resolve(null) : API.start(`${kind}:${lv}.${n}`).catch(e => { fail(e); return null }) };
+  Q = { kind, lv, n, list: pick.map(q => ({ ...q, order: shuf(q.options.map((_, i) => i)) })), at: 0, ok: 0, first: 0, ans: null, pick: null, log: [], tok: isT() ? Promise.resolve(null) : API.start(`${kind}:${lv}.${n}`).catch(e => { fail(e); return null }) };
+  $('ov').classList.add('show'); drawQ();
+}
+async function startDaily() {
+  const pl = dailyPlan(); if (pl.list.length < 3) return;
+  Q = { kind: 'daily', lv: null, n: null, list: pl.list.map(q => ({ ...q, order: shuf(q.options.map((_, i) => i)) })), at: 0, ok: 0, first: 0, ans: null, pick: null, log: [], tok: API.start('daily').catch(e => { fail(e); return null }) };
   $('ov').classList.add('show'); drawQ();
 }
 function drawQ() {
@@ -257,15 +312,23 @@ function drawQ() {
 }
 function answer(i) {
   const q = Q.list[Q.at]; Q.pick = i; Q.ans = i === q.answer;
-  if (!q.rep) { Q.first++; if (Q.ans) Q.ok++ }
-  if (!Q.ans && Q.kind === 'practice' && !q.rep) Q.list.push({ ...q, rep: true, order: shuf(q.order) });   // ошибку повторить в конце
+  if (!q.rep) { Q.first++; if (Q.ans) Q.ok++; Q.log.push({ id: q.id, ok: Q.ans }) }
+  if (!Q.ans && Q.kind !== 'test' && !q.rep) Q.list.push({ ...q, rep: true, order: shuf(q.order) });   // ошибку повторить в конце
   drawQ();
 }
+async function finishDaily() {
+  const total = Q.first, k = Q.ok, sc = Math.round(k / total * 100), log = Q.log;
+  $('ov').innerHTML = '<div class="qz"><div class="loading">Сохраняем результат…</div></div>'; let r = null;
+  try { const tok = await Q.tok; if (!tok) throw new Error('Нет связи с сервером. Пройдите ещё раз'); r = await API.daily(tok, log); D.srs = await API.srs(D.me.id); D.dailyDone = await API.dailyDone(D.me.id); D.me = await API.me(D.me.id); D.board = await API.board(U.period) } catch (e) { fail(e) }
+  $('ov').innerHTML = `<div class="qz"><div class="res"><div class="mut" style="font-weight:700">${r?.first ? 'Норма дня выполнена!' : 'Повторение завершено'}</div><div class="score">${sc}%</div><p>${k} из ${total} верно${r?.xp ? ` · <b>+${r.xp} очков</b>` : ''}</p><p class="mut">Ошибки вернутся завтра, верные ответы — через несколько дней.</p><button class="btn" data-act="close">Готово</button></div></div>`;
+  Q = null;
+}
 async function finish() {
-  const { kind, lv, n } = Q, total = Q.first, k = Q.ok, sc = Math.round(k / total * 100), pass = D.content[lv].pass_pct;
+  if (Q.kind === 'daily') return finishDaily();
+  const { kind, lv, n } = Q, total = Q.first, k = Q.ok, sc = Math.round(k / total * 100), pass = D.content[lv].pass_pct, log = Q.log;
   $('ov').innerHTML = '<div class="qz"><div class="loading">Сохраняем результат…</div></div>';
   let r = null;
-  if (!isT()) try { const tok = await Q.tok; if (!tok) throw new Error('Нет связи с сервером. Пройдите ещё раз'); r = await API.submit(tok, kind, lv, n, total, k, pass); D.prog = await API.progress(D.me.id); D.me = await API.me(D.me.id); D.board = await API.board(U.period) } catch (e) { fail(e) }
+  if (!isT()) try { const tok = await Q.tok; if (!tok) throw new Error('Нет связи с сервером. Пройдите ещё раз'); r = await API.submit(tok, kind, lv, n, total, k, pass); await API.record(log).catch(() => {}); D.srs = await API.srs(D.me.id); D.prog = await API.progress(D.me.id); D.me = await API.me(D.me.id); D.board = await API.board(U.period) } catch (e) { fail(e) }
   const passed = kind === 'test' && sc >= pass;
   $('ov').innerHTML = `<div class="qz"><div class="res"><div class="mut" style="font-weight:700">${kind === 'test' ? (passed ? 'Тест пройден!' : 'Пока не хватает до ' + pass + '%') : sc >= 90 ? 'Отличная работа!' : sc >= 60 ? 'Хороший результат' : 'Стоит повторить'}</div>
    <div class="score">${sc}%</div><p>${k} из ${total} верно${r?.xp ? ` · <b>+${r.xp} очков</b>` : ''}</p>${r?.first_pass ? '<p><span class="tag ok">Следующий урок открыт</span></p>' : ''}
@@ -281,6 +344,8 @@ document.addEventListener('click', async e => {
     else if (d.auth) { U.auth = d.auth; U.authErr = ''; render() }
     else if (d.open) { const [lv, n] = d.open.split(':').map(Number); await loadLevel(lv); U.lesson = [lv, n]; render() }
     else if (d.quiz) startQuiz(d.quiz);
+    else if (d.daily) startDaily();
+    else if (d.goal) { await API.setGoal(+d.goal); D.me = await API.me(D.me.id); render() }
     else if (d.o != null && Q && Q.ans == null) answer(+d.o);
     else if (d.period) { U.period = d.period; D.board = await API.board(U.period, isT() ? U.grp : null); render() }
     else if (d.plevel) { U.plevel = +d.plevel; render() }
