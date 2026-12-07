@@ -124,7 +124,7 @@ const isT = () => D.me?.role === 'teacher';
 async function loadLevel(n) {
   if (D.content[n]) return D.content[n];
   const L = LEVELS.find(l => l.n === n); if (!L?.file) return null;
-  const r = await fetch(L.file + '?v=7'); D.content[n] = await r.json(); return D.content[n];
+  const r = await fetch(L.file + '?v=8'); D.content[n] = await r.json(); return D.content[n];
 }
 async function boot() {
   try {
