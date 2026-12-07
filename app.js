@@ -8,7 +8,7 @@ const LEVELS = [
   { n: 1, title: 'Основа: правильный глагол', book: '«باكورة التعريف»', file: 'content/level1.json' },
   { n: 2, title: 'Производные породы и имена', book: '«المفتاح في الصرف» аль-Джурджани', file: 'content/level2.json' },
   { n: 3, title: 'Слабые глаголы', book: '«مراح الأرواح»', file: 'content/level3.json' },
-  { n: 4, title: 'Итоговый: весь сарф', book: '«شذا العرف» + «لامية الأفعال»', file: null },
+  { n: 4, title: 'Итоговый: весь сарф', book: '«شذا العرف» + «لامية الأفعال»', file: 'content/level4.json' },
 ];
 
 /* ===== утилиты ===== */
@@ -124,7 +124,7 @@ const isT = () => D.me?.role === 'teacher';
 async function loadLevel(n) {
   if (D.content[n]) return D.content[n];
   const L = LEVELS.find(l => l.n === n); if (!L?.file) return null;
-  const r = await fetch(L.file + '?v=5'); D.content[n] = await r.json(); return D.content[n];
+  const r = await fetch(L.file + '?v=6'); D.content[n] = await r.json(); return D.content[n];
 }
 async function boot() {
   try {
@@ -223,7 +223,8 @@ function lessonView() {
   const [lv, n] = U.lesson, c = D.content[lv], l = c.lessons.find(x => x.n === n), p = pr(lv, n);
   const tables = (l.tables || []).map(t => `<div class="card scroll" style="margin-top:14px"><h3>${arw(t.title)}</h3><table><thead><tr>${t.head.map(h => `<th>${arw(h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map(r => `<tr>${r.map(x => `<td class="${isAr(x) ? 'ar tcell' : ''}">${isAr(x) ? esc(x) : arw(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`).join('');
   const ayat = (l.ayat || []).length ? `<div class="card" style="margin-top:14px"><h3>Из Корана <span class="mut small" style="font-weight:600">· чтение Хафса от Асыма</span></h3>${l.ayat.map(a => `<div class="ayah"><div class="ar">﴿${esc(a.text)}﴾</div><div class="mut small">${esc(a.sura)} (${a.sura_no}), ${a.ayah} · смысл: «${esc(a.meaning)}»</div><div class="small"><b>${arw(a.note)}</b></div></div>`).join('')}</div>` : '';
-  const vs = l.verses ? `<div class="card" style="margin-top:14px"><h3>${l.verses.source.includes('المفتاح') ? 'Из «Мифтаха»' : l.verses.source.includes('مراح') ? 'Из «Мараха»' : 'Из «Бакуры»'}</h3>${l.verses.lines.map(x => `<div class="ar verse">${esc(x.replace(' ... ', ' ۞ '))}</div>`).join('')}<p class="mut small">${arw(l.verses.note)}<br>${arw(l.verses.source)}</p></div>` : '';
+  const vhead = v => v.source.includes('لامية') ? 'Из «Ламийи» <span class="mut small" style="font-weight:600">· дополнительно, без заучивания</span>' : v.source.includes('شذا') ? 'Из «Шазы»' : v.source.includes('المفتاح') ? 'Из «Мифтаха»' : v.source.includes('مراح') ? 'Из «Мараха»' : 'Из «Бакуры»';
+  const vs = [].concat(l.verses || []).map(v => `<div class="card" style="margin-top:14px"><h3>${vhead(v)}</h3>${v.lines.map(x => `<div class="ar verse">${esc(x.replace(' ... ', ' ۞ '))}</div>`).join('')}<p class="mut small">${arw(v.note)}<br>${arw(v.source)}</p></div>`).join('');
   const need = l.test_n, pass = c.pass_pct;
   return `<button class="chip" data-act="back">← Уроки</button>
    <h1 style="margin:.4em 0 .1em">${n}. ${arw(l.title)}</h1><p class="mut" style="margin:0">${arw(l.goal)}</p>
