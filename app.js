@@ -1,15 +1,27 @@
-/* Класс сарфа — приложение ученика и учителя.
+/* Изучение арабского языка (нахв и сарф) — приложение ученика и учителя.
    Движок: как у «Класса арабского» (группы с кодом, очки, рейтинг, панель учителя).
-   Содержание уроков — content/level*.json. Если адрес Supabase не задан, работает демо-режим (данные в браузере). */
+   Содержание уроков — content/*.json (указатель — content/index.json). Если адрес Supabase не задан, работает демо-режим (данные в браузере). */
 'use strict';
 const CFG = { url: '', key: '' };   // ← заполнить после создания проекта Supabase
 const DEMO = !CFG.url;
-const LEVELS = [
-  { n: 1, title: 'Основа: правильный глагол', book: '«باكورة التعريف»', file: 'content/level1.json' },
-  { n: 2, title: 'Производные породы и имена', book: '«المفتاح في الصرف» аль-Джурджани', file: 'content/level2.json' },
-  { n: 3, title: 'Слабые глаголы', book: '«مراح الأرواح»', file: 'content/level3.json' },
-  { n: 4, title: 'Итоговый: весь сарф', book: '«شذا العرف» + «لامية الأفعال»', file: 'content/level4.json' },
+/* Коды уровней: сарф — 1–4, нахв — 11–13 (10 + номер). Этот код хранится в прогрессе и заданиях. */
+const COURSES = [
+  { id: 'nahw', title: 'Нахв', sub: 'синтаксис', ar: 'النَّحْوُ' },
+  { id: 'sarf', title: 'Сарф', sub: 'морфология', ar: 'الصَّرْفُ' },
 ];
+const LEVELS = [
+  { n: 11, c: 'nahw', num: 1, title: 'Основы синтаксиса', book: '«الآجرومية» Ибн Аджуррума', file: 'content/nahw1.json' },
+  { n: 12, c: 'nahw', num: 2, title: 'Средний уровень', book: '«قطر الندى وبل الصدى» Ибн Хишама', file: 'content/nahw2.json' },
+  { n: 13, c: 'nahw', num: 3, title: '«Альфия», тома 1–2', book: '«ألفية ابن مالك» с шархом Ибн Усаймина', file: 'content/nahw3.json' },
+  { n: 1, c: 'sarf', num: 1, title: 'Основа: правильный глагол', book: '«باكورة التعريف»', file: 'content/level1.json' },
+  { n: 2, c: 'sarf', num: 2, title: 'Производные породы и имена', book: '«المفتاح في الصرف» аль-Джурджани', file: 'content/level2.json' },
+  { n: 3, c: 'sarf', num: 3, title: 'Слабые глаголы', book: '«مراح الأرواح»', file: 'content/level3.json' },
+  { n: 4, c: 'sarf', num: 4, title: 'Итоговый: весь сарф', book: '«شذا العرف» + «لامية الأفعال»', file: 'content/level4.json' },
+];
+const LV = n => LEVELS.find(L => L.n === n);
+const CR = id => COURSES.find(c => c.id === id);
+const lvName = n => { const L = LV(n); return L ? `${CR(L.c).title} · уровень ${L.num}` : 'Уровень ' + n };
+const VER = 15;
 
 /* ===== утилиты ===== */
 const $ = id => document.getElementById(id);
@@ -24,9 +36,15 @@ let tt; const toast = m => { const t = $('toast'); t.textContent = m; t.classLis
 const fail = e => { console.error(e); toast(e?.message || 'Ошибка. Попробуйте ещё раз') };
 const plural = (n, a, b, c) => { const m = n % 10, h = n % 100; return n + ' ' + (m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 10 || h >= 20) ? b : c) };
 
+/* ===== оформление: тема и светлый/тёмный режим (хранится в браузере) ===== */
+const THEMES = [['', 'Индиго', '#2f2a9e'], ['emerald', 'Изумруд', '#0f6e56'], ['sand', 'Песок', '#993c1d'], ['sea', 'Море', '#185fa5'], ['garnet', 'Гранат', '#8e2a4b'], ['night', 'Ночь', '#76590d']];
+const LOOK = (() => { try { return JSON.parse(localStorage.getItem('qawaid_look')) || {} } catch (e) { return {} } })();
+function applyLook() { const r = document.documentElement; if (LOOK.theme) r.dataset.theme = LOOK.theme; else delete r.dataset.theme; r.style.colorScheme = LOOK.mode === 'light' || LOOK.mode === 'dark' ? LOOK.mode : 'light dark'; try { localStorage.setItem('qawaid_look', JSON.stringify(LOOK)) } catch (e) { } }
+applyLook();
+
 /* ===== данные ===== */
-const D = { user: null, me: null, group: null, prog: [], srs: [], dailyDone: false, tasks: [], inbox: [], sent: [], content: {}, groups: [], members: [], mprog: [], board: [] };
-const U = { tab: 'home', auth: 'login', authErr: '', level: 1, lesson: null, grp: null, edit: null, period: 'week', plevel: 1 };
+const D = { user: null, me: null, group: null, prog: [], srs: [], dailyDone: false, tasks: [], inbox: [], sent: [], content: {}, idx: {}, groups: [], members: [], mprog: [], board: [] };
+const U = { tab: 'home', auth: 'login', authErr: '', course: null, level: null, lesson: null, grp: null, edit: null, period: 'week', plevel: 11 };
 
 /* ===== сервер: Supabase или демо ===== */
 const API = DEMO ? demoApi() : sbApi();
@@ -193,21 +211,22 @@ function demoApi() {
   };
 }
 
+let QIDX = null;
 /* ===== загрузка ===== */
 const isT = () => D.me?.role === 'teacher';
 async function loadLevel(n) {
   if (D.content[n]) return D.content[n];
   const L = LEVELS.find(l => l.n === n); if (!L?.file) return null;
-  const r = await fetch(L.file + '?v=14'); D.content[n] = await r.json(); return D.content[n];
+  const r = await fetch(L.file + '?v=' + VER); if (!r.ok) throw new Error('Не удалось загрузить уровень'); D.content[n] = await r.json(); QIDX = null; return D.content[n];
 }
 async function boot() {
   try {
     D.user = await API.session();
     if (!D.user) { render(); return }
     D.me = await API.me(D.user.id);
-    for (const L of LEVELS) if (L.file) await loadLevel(L.n);
-    if (isT()) { D.groups = await API.groups(D.me.id); if (!U.grp && D.groups[0]) U.grp = D.groups[0].id; if (U.grp) { await loadMembers(); D.tasks = await API.tasks(U.grp) } D.sent = await API.sent(); if (!['groups', 'progress', 'rating', 'lessons', 'tasks', 'messages'].includes(U.tab)) U.tab = 'groups' }
-    else { D.group = await API.myGroup(D.me.id); D.prog = await API.progress(D.me.id); D.srs = await API.srs(D.me.id); D.dailyDone = await API.dailyDone(D.me.id); D.tasks = await API.myTasks(D.me.id); D.inbox = await API.inbox(D.me.id); if (D.group) D.board = await API.board(U.period) }
+    if (!D.idx[1]) D.idx = await (await fetch('content/index.json?v=' + VER)).json();
+    if (isT()) { D.groups = await API.groups(D.me.id); if (!U.grp && D.groups[0]) U.grp = D.groups[0].id; if (U.grp) { await loadMembers(); D.tasks = await API.tasks(U.grp) } D.sent = await API.sent(); if (!['groups', 'progress', 'rating', 'lessons', 'tasks', 'messages', 'settings'].includes(U.tab)) U.tab = 'groups' }
+    else { D.group = await API.myGroup(D.me.id); D.prog = await API.progress(D.me.id); await Promise.all([...new Set(D.prog.map(p => p.level))].map(loadLevel)); D.srs = await API.srs(D.me.id); D.dailyDone = await API.dailyDone(D.me.id); D.tasks = await API.myTasks(D.me.id); D.inbox = await API.inbox(D.me.id); if (D.group) D.board = await API.board(U.period) }
     $('me').textContent = D.me.full_name + (isT() ? ' · учитель' : ''); $('logout').hidden = false; bell();
     render();
   } catch (e) { fail(e); $('app').innerHTML = '<div class="loading">Не удалось загрузить данные. Обновите страницу.</div>' }
@@ -217,13 +236,15 @@ async function loadMembers() { const r = await API.members(U.grp); D.members = r
 
 /* ===== прогресс ===== */
 const pr = (lv, n) => D.prog.find(p => p.level === lv && p.lesson === n);
-const lastN = lv => D.content[lv]?.lessons.length || 0;
-const opened = (lv, n) => isT() || (n === 1 ? (lv === 1 || !!pr(lv - 1, lastN(lv - 1))?.passed) : !!pr(lv, n - 1)?.passed);
-function nextLesson() { for (const L of LEVELS) { const c = D.content[L.n]; if (!c) continue; const l = c.lessons.find(l => !pr(L.n, l.n)?.passed && opened(L.n, l.n)); if (l) return { lv: L.n, ...l } } return null }
-function curLevel() { const nx = nextLesson(); return nx ? nx.lv : Math.max(...LEVELS.filter(L => D.content[L.n]).map(L => L.n)) }
+const lastN = lv => D.idx[lv]?.lessons.length || 0;
+const prevLv = lv => { const L = LV(lv); return LEVELS.find(x => x.c === L.c && x.num === L.num - 1) };
+const opened = (lv, n) => isT() || (n === 1 ? (!prevLv(lv) || !!pr(prevLv(lv).n, lastN(prevLv(lv).n))?.passed) : !!pr(lv, n - 1)?.passed);
+const lvDone = lv => D.prog.filter(p => p.level === lv && p.passed).length;
+function nextLesson(c) { for (const L of LEVELS.filter(L => L.c === c)) { const l = (D.idx[L.n]?.lessons || []).find(l => !pr(L.n, l.n)?.passed && opened(L.n, l.n)); if (l) return { lv: L.n, ...l } } return null }
+function curLevel(c) { const nx = nextLesson(c); return nx ? nx.lv : LEVELS.filter(L => L.c === c).pop().n }
+const lastCourse = () => { const p = D.prog.slice().sort((a, b) => (a.updated_at || '') < (b.updated_at || '') ? 1 : -1)[0]; return p ? LV(p.level)?.c : null };
 
 /* ===== повторение дня ===== */
-let QIDX = null;
 function qIndex() { if (!QIDX) { QIDX = new Map(); for (const L of LEVELS) for (const l of (D.content[L.n]?.lessons || [])) for (const q of l.questions) QIDX.set(q.id, q) } return QIDX }
 function dailyPlan() {
   const goal = D.me.daily_goal || 15, d = today(), idx = qIndex();
@@ -244,7 +265,7 @@ function dailyCard() {
 }
 
 /* ===== экраны ===== */
-const NAV = { st: [['home', 'Главная'], ['lessons', 'Уроки'], ['tasks', 'Задания'], ['rating', 'Рейтинг']], te: [['groups', 'Группы'], ['progress', 'Прогресс'], ['tasks', 'Задания'], ['messages', 'Письма'], ['rating', 'Рейтинг'], ['lessons', 'Уроки']] };
+const NAV = { st: [['home', 'Главная'], ['lessons', 'Уроки'], ['stats', 'Прогресс'], ['settings', 'Настройки']], te: [['groups', 'Группы'], ['progress', 'Прогресс'], ['tasks', 'Задания'], ['messages', 'Письма'], ['rating', 'Рейтинг'], ['lessons', 'Уроки'], ['settings', 'Ещё']] };
 function nav() { $('nav').classList.toggle('many', isT()); $('nav').innerHTML = NAV[isT() ? 'te' : 'st'].map(([k, t]) => `<button data-tab="${k}" class="${U.tab === k ? 'on' : ''}">${t}</button>`).join('') }
 function render() {
   $('demo').hidden = !DEMO;
@@ -258,7 +279,7 @@ function render() {
 }
 function authView() {
   const reg = U.auth === 'reg';
-  return `<div class="auth"><div class="cover"><div class="ar big">عِلْمُ الصَّرْفِ</div><p>Класс сарфа — морфология арабского языка в четыре уровня</p></div>
+  return `<div class="auth"><div class="cover"><div class="ar big">النَّحْوُ وَالصَّرْفُ</div><p>Изучение арабского языка: нахв (синтаксис) и сарф (морфология)</p></div>
   <div class="row" style="margin-bottom:12px"><button class="chip ${reg ? '' : 'on'}" data-auth="login">Вход</button><button class="chip ${reg ? 'on' : ''}" data-auth="reg">Регистрация</button></div>
   <form class="form card" id="f-auth">
    ${reg ? '<div><label for="a-name">Имя и фамилия</label><input type="text" id="a-name" required autocomplete="name"></div>' : ''}
@@ -272,27 +293,46 @@ const joinView = () => `<div class="auth"><div class="cover"><div class="ar big"
 
 const V = {
   home() {
-    const lv = curLevel(), c = D.content[lv], nx = nextLesson(), done = D.prog.filter(p => p.level === lv && p.passed).length, tot = c?.lessons.length || 1;
-    const me = D.board.slice().sort((a, b) => b.xp - a.xp), pos = me.findIndex(x => x.id === D.me.id) + 1;
-    return `<section class="cover"><div><div class="mut" style="color:#fff;opacity:.85;font-weight:700">${esc(D.group.name)}</div><h1 style="margin:.2em 0">Уровень ${lv} · ${Math.round(done / tot * 100)}%</h1>
-     <div class="stat"><div><b>${D.me.xp}</b>очков · ранг ${Math.floor(D.me.xp / 200) + 1}</div><div><b>${D.me.streak || 0}</b>дней подряд</div><div><b>${done}/${tot}</b>уроков</div></div></div>
-     <div class="ar big" style="text-align:center">فَعَلَ يَفْعُلُ</div></section>
-     ${nx ? `<div class="card" style="margin-top:16px"><div class="mut small">Следующий урок · уровень ${nx.lv}</div><h3 style="margin:.2em 0">${nx.n}. ${arw(nx.title)}</h3><p class="mut" style="margin:.2em 0 12px">${arw(nx.goal)}</p><button class="btn" data-open="${nx.lv}:${nx.n}">Открыть урок</button></div>`
-      : `<div class="card" style="margin-top:16px"><h3>Все готовые уровни пройдены! 🎉</h3><p class="mut">Следующий уровень появится здесь, как только будет готов.</p></div>`}
-     ${(() => { const d = today(), n = D.tasks.filter(t => !t.mine && d >= t.open_from && (t.kind === 'hw' || d <= t.due)).length; return n ? `<div class="card" style="margin-top:16px"><h3>Задания от учителя: ${n}</h3><button class="btn" data-tab="tasks">Открыть задания</button></div>` : '' })()}
+    const me = D.board.slice().sort((a, b) => b.xp - a.xp), pos = me.findIndex(x => x.id === D.me.id) + 1, lc = lastCourse(), nx = lc && nextLesson(lc);
+    const d = today(), tn = D.tasks.filter(t => !t.mine && d >= t.open_from && (t.kind === 'hw' || d <= t.due)).length;
+    return `<section class="cover hero"><div><div style="opacity:.85;font-weight:700">${esc(D.group.name)}</div><h1 style="margin:.2em 0">Изучение арабского языка</h1>
+     <div class="stat"><div><b>${D.me.xp}</b>очков · ранг ${Math.floor(D.me.xp / 200) + 1}</div><div><b>${D.me.streak || 0}</b>дней подряд</div><div><b>${D.prog.filter(p => p.passed).length}</b>уроков пройдено</div></div></div>
+     <div class="ar big" style="text-align:center">اللُّغَةُ الْعَرَبِيَّةُ</div></section>
+     ${COURSES.map(courseCard).join('')}
+     ${nx ? `<div class="card" style="margin-top:16px"><div class="mut small">Продолжить · ${lvName(nx.lv)}</div><h3 style="margin:.2em 0">${nx.n}. ${arw(nx.title)}</h3><p class="mut" style="margin:.2em 0 12px">${arw(nx.goal)}</p><button class="btn" data-open="${nx.lv}:${nx.n}">Открыть урок</button></div>` : ''}
+     <div class="card" style="margin-top:16px"><h3>Задания от учителя${tn ? `: ${tn}` : ''}</h3><p class="mut" style="margin:.2em 0 12px">${tn ? 'Есть невыполненные задания.' : 'Новых заданий нет.'}</p><button class="btn ${tn ? '' : 'alt'}" data-tab="tasks">Открыть задания</button></div>
      ${dailyCard()}
      <div class="card" style="margin-top:16px"><h3>Рейтинг группы за неделю</h3>${boardList(me.slice(0, 5))}${pos > 5 ? `<p class="mut small">Ваше место: ${pos}</p>` : ''}</div>`;
   },
   lessons() {
-    return LEVELS.map(L => {
-      const c = D.content[L.n];
-      if (!c) return `<div class="les"><h2>Уровень ${L.n}. ${esc(L.title)}</h2><p class="mut small">${arw(L.book)} · готовится</p></div>`;
-      return `<div class="les"><h2>Уровень ${L.n}. ${esc(L.title)}</h2><p class="mut small">${arw(L.book)}</p>` + c.lessons.map(l => {
-        const p = pr(L.n, l.n), op = opened(L.n, l.n);
-        const st = p?.passed ? `<span class="tag ok">✓ ${p.best}%</span>` : p?.attempts ? `<span class="tag late">${p.best}%</span>` : op ? '' : '🔒';
-        return `<button class="li" ${op ? `data-open="${L.n}:${l.n}"` : 'disabled style="opacity:.55"'}><span><span class="mut" style="margin-right:8px">${l.n}</span>${arw(l.title)}${l.review ? ' <span class="tag">проверка</span>' : ''}</span><span>${st}</span></button>`
-      }).join('') + '</div>'
+    if (!U.course) return `<h2>Уроки</h2>${COURSES.map(courseCard).join('')}`;
+    const C = CR(U.course), levels = LEVELS.filter(L => L.c === C.id);
+    if (!U.level) return `<button class="chip" data-course="">← Науки</button><div class="chead ${C.id}"><span class="ar">${C.ar}</span><h2>${C.title} <span>(${C.sub})</span></h2></div>` + levels.map(L => {
+      const tot = lastN(L.n), done = isT() ? 0 : lvDone(L.n), op = opened(L.n, 1);
+      return `<button class="li lvc" data-level="${L.n}"><span class="book b${L.num}" aria-hidden="true"></span><span class="grow"><span class="t">Уровень ${L.num}. ${esc(L.title)}</span><span class="sub2">${arw(L.book)} · ${plural(tot, 'урок', 'урока', 'уроков')}</span>${isT() ? '' : `<span class="prog"><i style="width:${tot ? done / tot * 100 : 0}%"></i></span>`}</span><span>${isT() ? '›' : op ? (done === tot && tot ? '<span class="tag ok">✓</span>' : `<span class="mut small">${done}/${tot}</span> ›`) : '🔒'}</span></button>`
     }).join('');
+    const L = LV(U.level), ls = D.idx[L.n]?.lessons || []; let unit = '';
+    return `<button class="chip" data-level="">← ${C.title}: уровни</button><div class="les"><h2>Уровень ${L.num}. ${esc(L.title)}</h2><p class="mut small">${arw(L.book)}</p>` + ls.map(l => {
+      const p = pr(L.n, l.n), op = opened(L.n, l.n), hd = l.unit && l.unit !== unit ? `<h3 class="unit">${arw(l.unit.replace(/\s*\(\d+ уро\S+\)$/, ''))}</h3>` : ''; if (l.unit) unit = l.unit;
+      const st = p?.passed ? `<span class="tag ok">✓ ${p.best}%</span>` : p?.attempts ? `<span class="tag late">${p.best}%</span>` : op ? '' : '🔒';
+      return hd + `<button class="li" ${op ? `data-open="${L.n}:${l.n}"` : 'disabled style="opacity:.55"'}><span><span class="mut" style="margin-right:8px">${l.n}</span>${arw(l.title)}${l.review ? ' <span class="tag">проверка</span>' : ''}</span><span>${st}</span></button>`
+    }).join('') + '</div>';
+  },
+  stats() {
+    const tabs = ['day', 'week', 'all'].map(p => `<button class="chip ${U.period === p ? 'on' : ''}" data-period="${p}">${{ day: 'Сегодня', week: 'Неделя', all: 'Всё время' }[p]}</button>`).join('');
+    const rows = c => LEVELS.filter(L => L.c === c.id).map(L => { const tot = lastN(L.n), done = lvDone(L.n); return `<div class="item"><div class="grow"><b>Уровень ${L.num}.</b> ${esc(L.title)}<span class="prog" style="display:block;margin-top:6px"><i style="width:${tot ? done / tot * 100 : 0}%"></i></span></div><b>${done}/${tot}</b></div>` }).join('');
+    return `<h2>Прогресс</h2><div class="card"><div class="stat dark"><div><b>${D.me.xp}</b>очков</div><div><b>${Math.floor(D.me.xp / 200) + 1}</b>ранг</div><div><b>${D.me.streak || 0}</b>дней подряд</div><div><b>${D.srs.length}</b>вопросов в повторении</div></div></div>
+     ${COURSES.map(c => `<h3 style="margin-top:20px">${c.title} (${c.sub})</h3><div class="list">${rows(c)}</div>`).join('')}
+     <h3 style="margin-top:20px">Рейтинг группы</h3><div class="row" style="margin:10px 0">${tabs}</div><div class="card">${boardList(D.board.slice().sort((a, b) => b.xp - a.xp))}</div>`;
+  },
+  settings() {
+    const goals = GOALS.map(x => `<button class="chip ${x === (D.me.daily_goal || 15) ? 'on' : ''}" data-goal="${x}">${x}</button>`).join('');
+    return `<h2>Настройки</h2><form class="form card" id="f-name"><h3>Имя</h3><div><label for="nm">Имя и фамилия</label><input type="text" id="nm" required value="${esc(D.me.full_name)}"></div><button class="btn">Сохранить</button></form>
+     ${isT() ? '' : `<div class="card" style="margin-top:16px"><h3>Группа</h3><p style="margin:0">${esc(D.group.name)}</p></div>
+     <div class="card" style="margin-top:16px"><h3>Норма повторения в день</h3><div class="row">${goals}</div><p class="mut small" style="margin:.6em 0 0">Столько вопросов из пройденного приложение даёт каждый день. За выполненную норму — +50 очков.</p></div>`}
+     <div class="card" style="margin-top:16px"><h3>Оформление</h3><div class="row">${THEMES.map(([k, t, c]) => `<button class="sw ${(LOOK.theme || '') === k ? 'on' : ''}" data-theme="${k}" style="background:${c}" title="${t}" aria-label="Тема: ${t}"></button>`).join('')}</div>
+      <div class="row" style="margin-top:12px">${[['', 'Как в системе'], ['light', 'Светлая'], ['dark', 'Тёмная']].map(([k, t]) => `<button class="chip ${(LOOK.mode || '') === k ? 'on' : ''}" data-mode="${k}">${t}</button>`).join('')}</div></div>
+     <div class="card" style="margin-top:16px"><h3>Аккаунт</h3><p class="mut" style="margin:.2em 0 12px">${esc(D.user.email || '')}</p><button class="btn alt" id="logout2">Выйти</button></div>`;
   },
   rating() {
     const tabs = ['day', 'week', 'all'].map(p => `<button class="chip ${U.period === p ? 'on' : ''}" data-period="${p}">${{ day: 'Сегодня', week: 'Неделя', all: 'Всё время' }[p]}</button>`).join('');
@@ -301,21 +341,25 @@ const V = {
   },
   groups() {
     return `<h2>Группы</h2><div class="list">${D.groups.map(g => `<div class="item"><div class="grow"><b>${esc(g.name)}</b>${g.gender ? ` <span class="tag">${g.gender === 'm' ? 'мужской' : 'женский'}</span>` : ''}<div class="mut small">Код для вступления: <b class="code" style="letter-spacing:.12em">${esc(g.invite_code)}</b></div></div><button class="chip ${U.grp === g.id ? 'on' : ''}" data-grp="${g.id}">${U.grp === g.id ? 'Выбрана' : 'Выбрать'}</button></div>`).join('') || '<p class="mut">Групп пока нет.</p>'}</div>
-     <form class="form card" id="f-grp" style="margin-top:16px"><h3>Новая группа</h3><div><label for="gn">Название</label><input type="text" id="gn" required placeholder="Например: Сарф · мужской класс"></div><div><label for="gg">Класс</label><select id="gg"><option value="">не указан</option><option value="m">мужской</option><option value="f">женский</option></select></div><button class="btn">Создать</button></form>
+     <form class="form card" id="f-grp" style="margin-top:16px"><h3>Новая группа</h3><div><label for="gn">Название</label><input type="text" id="gn" required placeholder="Например: Арабский · мужской класс"></div><div><label for="gg">Класс</label><select id="gg"><option value="">не указан</option><option value="m">мужской</option><option value="f">женский</option></select></div><button class="btn">Создать</button></form>
      ${U.grp ? `<h3 style="margin-top:22px">Ученики (${D.members.length})</h3><div class="list">${D.members.map(memberRow).join('') || '<p class="mut">Пока никто не вступил. Отправьте ученикам код группы.</p>'}</div>` : ''}`;
   },
   tasks() { return isT() ? tasksTeacher() : tasksStudent() },
   messages() { return messagesView() },
   progress() {
-    const lv = U.plevel, c = D.content[lv]; if (!U.grp) return '<p class="mut">Сначала создайте группу.</p>';
+    const lv = U.plevel, c = D.idx[lv]; if (!U.grp) return '<p class="mut">Сначала создайте группу.</p>';
     const ls = c.lessons;
     const cell = (sid, n) => { const p = D.mprog.find(x => x.student_id === sid && x.level === lv && x.lesson === n); if (!p) return '<td class="n mut">·</td>';
       const col = p.passed ? 'var(--ok)' : p.attempts ? 'var(--cor)' : 'var(--mut)'; return `<td class="n" title="попыток: ${p.attempts}, решено в упражнениях: ${p.practiced}" style="color:${col};font-weight:700">${p.attempts ? p.best + (p.passed ? '✓' : '') : '✎'}</td>` };
-    return `<h2>Прогресс · уровень ${lv}</h2>${groupSel()}<div class="row" style="margin:8px 0">${LEVELS.filter(L => D.content[L.n]).map(L => `<button class="chip ${lv === L.n ? 'on' : ''}" data-plevel="${L.n}">Уровень ${L.n}</button>`).join('')}</div><p class="mut small">✓ — тест урока пройден (≥ ${c.pass_pct}%), число — лучший результат теста, ✎ — решал только упражнения. Наведите на ячейку, чтобы увидеть попытки.</p>
+    return `<h2>Прогресс · ${lvName(lv)}</h2>${groupSel()}<div class="row" style="margin:8px 0">${LEVELS.map(L => `<button class="chip ${lv === L.n ? 'on' : ''}" data-plevel="${L.n}">${CR(L.c).title} ${L.num}</button>`).join('')}</div><p class="mut small">✓ — тест урока пройден (≥ ${c.pass_pct}%), число — лучший результат теста, ✎ — решал только упражнения. Наведите на ячейку, чтобы увидеть попытки.</p>
      <div class="card scroll"><table><thead><tr><th>Ученик</th><th>Очки</th><th>Серия</th>${ls.map(l => `<th title="${esc(l.title)}">${l.n}</th>`).join('')}</tr></thead><tbody>
      ${D.members.map(m => `<tr><td><b>${esc(m.full_name)}</b><div class="mut small">был(а) ${m.last_active || '—'}</div></td><td class="n">${m.xp}</td><td class="n">${m.streak || 0}</td>${ls.map(l => cell(m.id, l.n)).join('')}</tr>`).join('') || `<tr><td colspan="${ls.length + 3}" class="mut">В группе пока нет учеников.</td></tr>`}</tbody></table></div>`;
   },
 };
+function courseCard(c) {
+  const lv = isT() ? null : curLevel(c.id), L = lv && LV(lv), tot = lv ? lastN(lv) : 0, done = lv ? lvDone(lv) : 0;
+  return `<button class="li crs ${c.id}" data-course="${c.id}"><span class="cic ar" aria-hidden="true">${c.ar}</span><span class="grow"><span class="t">${c.title}</span><span class="sub2">(${c.sub})${L ? ` · уровень ${L.num}: ${done} из ${tot}` : ''}</span></span><span>›</span></button>`;
+}
 function memberRow(m) {
   const info = `${m.xp} очков · ${D.mprog.filter(p => p.student_id === m.id && p.passed).length} уроков пройдено · серия ${m.streak || 0} · норма сегодня ${m.daily_today ? '✓' : '—'} · был(а) ${m.last_active || '—'}`;
   const e = U.edit?.id === m.id ? U.edit.mode : null, others = D.groups.filter(g => g.id !== U.grp);
@@ -325,7 +369,7 @@ function memberRow(m) {
     <div class="row" style="gap:6px"><button class="chip" data-edit="name:${m.id}">Имя</button><button class="chip" data-edit="move:${m.id}">Перевести</button><button class="btn sm del" data-rm="${m.id}">Убрать</button></div></div>`;
 }
 const fmtD = d => d ? d.split('-').reverse().join('.') : '';
-const taskMeta = t => `Уровень ${t.level}, уроки ${t.lesson_from}–${t.lesson_to} · ${plural(t.n, 'вопрос', 'вопроса', 'вопросов')}${t.kind === 'exam' ? ` · ${t.minutes} мин` : ''} · ${t.kind === 'exam' ? `с ${fmtD(t.open_from)} по ${fmtD(t.due)}` : `сдать до ${fmtD(t.due)}`}`;
+const taskMeta = t => `${lvName(t.level)}, уроки ${t.lesson_from}–${t.lesson_to} · ${plural(t.n, 'вопрос', 'вопроса', 'вопросов')}${t.kind === 'exam' ? ` · ${t.minutes} мин` : ''} · ${t.kind === 'exam' ? `с ${fmtD(t.open_from)} по ${fmtD(t.due)}` : `сдать до ${fmtD(t.due)}`}`;
 function tasksStudent() {
   const d = today();
   const row = t => { const a = t.mine; let act;
@@ -339,13 +383,13 @@ function tasksStudent() {
 }
 function tasksTeacher() {
   if (!U.grp) return '<p class="mut">Сначала создайте группу.</p>';
-  const d = today(), lv = LEVELS.filter(L => D.content[L.n]);
+  const d = today(), lv = LEVELS;
   const res = t => D.members.map(m => { const a = t.attempts.find(x => x.student_id === m.id); return `<tr><td>${esc(m.full_name)}</td><td class="n">${a?.finished_at ? `<b>${a.ok} из ${a.n}</b> (${Math.round(a.ok / a.n * 100)}%)${a.late ? ' · поздно' : ''}` : a ? 'прервал(а)' : '<span class="mut">не сдавал(а)</span>'}</td></tr>` }).join('');
   return `<h2>Задания и экзамены</h2>${groupSel()}
    <form class="form card" id="f-task" style="margin-top:12px"><h3>Новое задание</h3>
     <div><label for="tk">Вид</label><select id="tk"><option value="hw">Домашнее задание (тест)</option><option value="exam">Экзамен (по времени)</option></select></div>
     <div><label for="tt">Название</label><input type="text" id="tt" required maxlength="120" placeholder="Например: Мади и мудари'"></div>
-    <div class="row" style="gap:10px"><div style="flex:1"><label for="tl">Уровень</label><select id="tl">${lv.map(L => `<option value="${L.n}">${L.n}</option>`).join('')}</select></div>
+    <div class="row" style="gap:10px"><div style="flex:1"><label for="tl">Уровень</label><select id="tl">${lv.map(L => `<option value="${L.n}">${CR(L.c).title} ${L.num}</option>`).join('')}</select></div>
      <div style="flex:1"><label for="tf">Уроки с</label><input type="text" inputmode="numeric" id="tf" value="1" required></div><div style="flex:1"><label for="to">по</label><input type="text" inputmode="numeric" id="to" value="3" required></div></div>
     <div class="row" style="gap:10px"><div style="flex:1"><label for="tn">Вопросов</label><input type="text" inputmode="numeric" id="tn" value="15" required></div><div style="flex:1"><label for="tm">Минут (экзамен)</label><input type="text" inputmode="numeric" id="tm" value="20"></div></div>
     <div class="row" style="gap:10px"><div style="flex:1"><label for="ts">Открыть с</label><input type="date" id="ts" value="${d}" required></div><div style="flex:1"><label for="td">Срок</label><input type="date" id="td" value="${addDays(d, 7)}" required></div></div>
@@ -371,15 +415,18 @@ const boardList = rows => rows.length ? `<div class="list">${rows.map((r, i) => 
 function lessonView() {
   const [lv, n] = U.lesson, c = D.content[lv], l = c.lessons.find(x => x.n === n), p = pr(lv, n);
   const tables = (l.tables || []).map(t => `<div class="card scroll" style="margin-top:14px"><h3>${arw(t.title)}</h3><table><thead><tr>${t.head.map(h => `<th>${arw(h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map(r => `<tr>${r.map(x => `<td class="${isAr(x) ? 'ar tcell' : ''}">${isAr(x) ? esc(x) : arw(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`).join('');
-  const ayat = (l.ayat || []).length ? `<div class="card" style="margin-top:14px"><h3>Из Корана <span class="mut small" style="font-weight:600">· чтение Хафса от Асыма</span></h3>${l.ayat.map(a => `<div class="ayah"><div class="ar">﴿${esc(a.text)}﴾</div><div class="mut small">${esc(a.sura)} (${a.sura_no}), ${a.ayah} · смысл: «${esc(a.meaning)}»</div><div class="small"><b>${arw(a.note)}</b></div></div>`).join('')}</div>` : '';
+  const ayat = (l.ayat || []).length ? `<div class="card" style="margin-top:14px"><h3>Из Корана <span class="mut small" style="font-weight:600">· чтение Хафса от Асыма</span></h3>${l.ayat.map(a => `<div class="ayah"><div class="ar">﴿${esc(a.text)}﴾</div><div class="mut small">${esc(a.sura)} (${a.sura_no}), ${a.ayah}${a.meaning ? ` · смысл: «${esc(a.meaning)}»` : ''}</div>${a.note ? `<div class="small"><b>${arw(a.note)}</b></div>` : ''}</div>`).join('')}</div>` : '';
   const vhead = v => v.source.includes('لامية') ? 'Из «Ламийи» <span class="mut small" style="font-weight:600">· дополнительно, без заучивания</span>' : v.source.includes('شذا') ? 'Из «Шазы»' : v.source.includes('المفتاح') ? 'Из «Мифтаха»' : v.source.includes('مراح') ? 'Из «Мараха»' : 'Из «Бакуры»';
   const vs = [].concat(l.verses || []).map(v => `<div class="card" style="margin-top:14px"><h3>${vhead(v)}</h3>${v.lines.map(x => `<div class="ar verse">${esc(x.replace(' ... ', ' ۞ '))}</div>`).join('')}<p class="mut small">${arw(v.note)}<br>${arw(v.source)}</p></div>`).join('');
   const sharh = (l.sharh || []).length ? `<div class="card" style="margin-top:14px"><h3>Шарх урока</h3>${l.sharh.map((x, i) => `<details class="sh"${i === 0 ? ' open' : ''}><summary>${arw(x.title)}</summary>${x.matn.map(m => `<div class="ar verse">${esc(m.replace(' ... ', ' ۞ '))}</div>`).join('')}${x.body.map(t => `<p>${arw(t)}</p>`).join('')}${x.src ? `<p class="mut small">${arw(x.src)}</p>` : ''}</details>`).join('')}</div>` : '';
+  const terms = (l.terms || []).length ? `<div class="card" style="margin-top:14px"><h3>Термины</h3>${l.terms.map(t => `<div class="term"><span class="ar">${esc(t.ar)}</span><span>${arw(t.ru)}</span></div>`).join('')}</div>` : '';
+  const exs = (l.examples || []).length ? `<div class="card" style="margin-top:14px"><h3>Примеры</h3>${l.examples.map(x => `<div class="ayah"><div class="mut small" style="font-weight:700">${arw(x.label)}</div><div class="ar" style="font-size:22px">${esc(x.ar)}</div></div>`).join('')}</div>` : '';
+  const wr = l.written && (l.written.ar || []).length ? `<div class="card" style="margin-top:14px"><h3>Письменное задание <span class="mut small" style="font-weight:600">· в тетради, проверяет учитель</span></h3><ol class="wr">${l.written.ar.map(x => `<li class="ar">${esc(x)}</li>`).join('')}</ol>${l.written.ru ? `<p class="mut small">${arw(l.written.ru)}</p>` : ''}</div>` : '';
   const need = l.test_n, pass = c.pass_pct;
-  return `<button class="chip" data-act="back">← Уроки</button>
+  return `<button class="chip" data-act="back">← ${lvName(lv)}</button>
    <h1 style="margin:.4em 0 .1em">${n}. ${arw(l.title)}</h1><p class="mut" style="margin:0">${arw(l.goal)}</p>
    ${p ? `<p>${p.passed ? `<span class="tag ok">Пройден · лучший результат ${p.best}%</span>` : p.attempts ? `<span class="tag late">Лучший результат ${p.best}% · нужно ${pass}%</span>` : ''}</p>` : ''}
-   <div class="card" style="margin-top:14px">${l.theory.map(t => `<p>${arw(t)}</p>`).join('')}</div>${sharh}${tables}${vs}${ayat}
+   <div class="card" style="margin-top:14px">${l.theory.map(t => `<p>${arw(t)}</p>`).join('')}</div>${terms}${exs}${sharh}${tables}${vs}${ayat}${wr}
    <div class="card sticky-act" style="margin-top:14px"><div class="row" style="gap:10px">
     ${l.final ? '' : `<button class="btn alt" data-quiz="practice">Упражнения · ${Math.min(20, l.questions.length)} вопросов</button>`}
     <button class="btn" data-quiz="test">${l.final ? 'Экзамен' : 'Тест'} · ${need} вопросов</button></div>
@@ -459,9 +506,13 @@ async function finish() {
 document.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
   try {
-    if (d.tab) { U.tab = d.tab; U.lesson = null; if (d.tab === 'rating') D.board = await API.board(U.period, isT() ? U.grp : null); render() }
+    if (d.tab) { U.tab = d.tab; U.lesson = null; if (d.tab === 'lessons') { U.course = null; U.level = null } if (d.tab === 'rating' || d.tab === 'stats') D.board = await API.board(U.period, isT() ? U.grp : null); render() }
+    else if (d.theme != null) { LOOK.theme = d.theme; applyLook(); render() }
+    else if (d.mode != null) { LOOK.mode = d.mode; applyLook(); render() }
     else if (d.auth) { U.auth = d.auth; U.authErr = ''; render() }
-    else if (d.open) { const [lv, n] = d.open.split(':').map(Number); await loadLevel(lv); U.lesson = [lv, n]; render() }
+    else if (d.open) { const [lv, n] = d.open.split(':').map(Number); await loadLevel(lv); U.course = LV(lv).c; U.level = lv; U.lesson = [lv, n]; render() }
+    else if (d.course != null) { U.course = d.course || null; U.level = null; U.lesson = null; U.tab = 'lessons'; render() }
+    else if (d.level != null) { U.level = +d.level || null; render() }
     else if (d.quiz) startQuiz(d.quiz);
     else if (d.daily) startDaily();
     else if (d.task) await startTask(d.task);
@@ -480,14 +531,14 @@ document.addEventListener('click', async e => {
     else if (d.act === 'next') { if (Q.at + 1 < Q.list.length) { Q.at++; Q.ans = null; Q.pick = null; drawQ() } else finish() }
     else if (d.act === 'close' && Q?.kind === 'task') { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = '✓'; toast('Попытка одна. Нажмите ещё раз — результат будет засчитан как есть'); return } await finish() }
     else if (d.act === 'close') { if (Q && Q.at > 0 && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = '✓'; b.title = 'Нажмите ещё раз: результат не сохранится'; toast('Нажмите ещё раз, чтобы прервать — результат не сохранится'); return } Q = null; $('ov').classList.remove('show'); $('ov').innerHTML = ''; render() }
-    else if (b.id === 'logout') { await API.signOut(); Object.assign(D, { user: null, me: null, group: null, prog: [], srs: [], tasks: [], inbox: [], sent: [], members: [], groups: [] }); U.grp = null; U.edit = null; U.tab = 'home'; U.auth = 'login'; U.lesson = null; render() }
+    else if (b.id === 'logout' || b.id === 'logout2') { await API.signOut(); Object.assign(D, { user: null, me: null, group: null, prog: [], srs: [], tasks: [], inbox: [], sent: [], members: [], groups: [] }); U.grp = null; U.edit = null; U.tab = 'home'; U.auth = 'login'; U.lesson = null; U.course = null; U.level = null; render() }
   } catch (x) { fail(x) }
 });
 document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target;
   try {
     if (f.id === 'f-auth') { const em = $('a-email').value.trim(), pw = $('a-pass').value; if (U.auth === 'reg') await API.signUp($('a-name').value.trim(), em, pw); else await API.signIn(em, pw); U.authErr = ''; await boot() }
-    if (f.id === 'f-name') { await API.setName($('nm').value); await boot() }
+    if (f.id === 'f-name') { await API.setName($('nm').value); await boot(); if (U.tab === 'settings') toast('Имя сохранено') }
     if (f.id === 'f-join') { await API.join($('jc').value); toast('Вы в группе!'); await boot() }
     if (f.id === 'f-rename') { await API.setStudentName(U.edit.id, $('rn').value); U.edit = null; await loadMembers(); toast('Имя изменено'); render() }
     if (f.id === 'f-task') {

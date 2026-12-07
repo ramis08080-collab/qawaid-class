@@ -8,9 +8,9 @@ create table public.tasks (
   group_id uuid not null references public.groups on delete cascade,
   teacher_id uuid not null references public.profiles on delete cascade,
   title text not null check (length(title) between 1 and 120),
-  level smallint not null check (level between 1 and 4),
-  lesson_from smallint not null check (lesson_from between 1 and 60),
-  lesson_to smallint not null check (lesson_to between 1 and 60),
+  level smallint not null check (level between 1 and 4 or level between 11 and 13),
+  lesson_from smallint not null check (lesson_from between 1 and 400),
+  lesson_to smallint not null check (lesson_to between 1 and 400),
   n smallint not null check (n between 5 and 60),
   minutes smallint check (minutes between 3 and 180),      -- только для экзамена
   open_from date not null default current_date,

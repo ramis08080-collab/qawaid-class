@@ -1,5 +1,6 @@
 -- Класс сарфа: начальная схема.
--- Содержание уроков лежит в репозитории (content/level*.json), в базе — только ученики, группы и прогресс.
+-- Содержание уроков лежит в репозитории (content/*.json), в базе — только ученики, группы и прогресс.
+-- Коды уровней (поле level): сарф — 1–4, нахв — 11–13 (10 + номер уровня).
 -- Роли: student (по умолчанию), teacher. Первый зарегистрированный пользователь становится учителем.
 
 create schema if not exists private;
@@ -146,7 +147,7 @@ create or replace function public.quiz_start(p_key text) returns uuid language p
 declare u uuid := auth.uid(); t uuid;
 begin
   if u is null then raise exception 'Нужно войти'; end if;
-  if p_key !~ '^(practice|test):[1-4]\.[0-9]{1,2}$' then raise exception 'Недопустимые данные'; end if;
+  if p_key !~ '^(practice|test):([1-4]|1[1-3])\.[0-9]{1,3}$' then raise exception 'Недопустимые данные'; end if;
   delete from quiz_sessions where student_id=u and started_at < now() - interval '2 days';
   insert into quiz_sessions(student_id, key) values (u, p_key) returning id into t;
   return t;
@@ -162,7 +163,7 @@ declare u uuid := auth.uid(); s quiz_sessions; sc int; r lesson_progress; was bo
         today_xp int; got int := 0; secs numeric;
 begin
   if u is null then raise exception 'Нужно войти'; end if;
-  if p_kind not in ('practice','test') or p_level not between 1 and 4 or p_lesson not between 1 and 60
+  if p_kind not in ('practice','test') or not (p_level between 1 and 4 or p_level between 11 and 13) or p_lesson not between 1 and 400
      or p_n not between 1 and 60 or p_ok not between 0 and p_n or p_pass_pct not between 50 and 100 then
     raise exception 'Недопустимые данные'; end if;
   select * into s from quiz_sessions where id=p_token and student_id=u and key=p_kind||':'||v_ref and used_at is null for update;

@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Класс сарфа</title><meta name="theme-color" content="#2f2a9e">
+<title>Изучение арабского языка — нахв и сарф</title><meta name="theme-color" content="#2f2a9e">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -203,10 +203,25 @@ td.tcell{font-size:22px;white-space:nowrap}
 nav.many{overflow-x:auto}nav.many button{font-size:13px!important;padding-left:6px!important;padding-right:6px!important;white-space:nowrap}
 #demo{background:#fff3c4;color:#5a4300;text-align:center;font-size:13px;font-weight:700;padding:4px 8px}
 .ov{position:fixed;inset:0;z-index:30;background:var(--bg);overflow:auto;display:none}.ov.show{display:block}
+
+.li.crs,.li.lvc{padding:16px 18px;border-radius:20px;margin:12px 0}
+.li .grow{flex:1;min-width:0;display:block}.li .t{display:block;font-size:19px;font-weight:800}.li .sub2{display:block;font-weight:400;color:var(--mut);font-size:14px;margin-top:2px}
+.li .prog{display:block;height:6px;margin-top:8px;flex:none}
+.cic{width:58px;height:58px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:15px;line-height:1;color:#fff;background:#185fa5}
+.crs.sarf .cic{background:#6b2fa3}.crs.nahw{border-color:color-mix(in srgb,#185fa5 35%,var(--line))}.crs.sarf{border-color:color-mix(in srgb,#6b2fa3 35%,var(--line))}
+.chead{border-radius:20px;color:#fff;background:#185fa5;padding:16px 20px;margin:12px 0 4px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-direction:row-reverse}
+.chead.sarf{background:#6b2fa3}.chead h2{margin:0;color:#fff}.chead h2 span{font-weight:400;opacity:.9}.chead .ar{font-size:30px;line-height:1.3}
+.book{width:34px;height:44px;flex:none;border-radius:4px 7px 7px 4px;background:#2e8b3d;box-shadow:inset 5px 0 0 rgba(0,0,0,.22),inset -3px 0 0 rgba(255,255,255,.75)}
+.book.b2{background:#1f6fd0}.book.b3{background:#6b3fc4}.book.b4{background:#8a5a2b}
+h3.unit{margin:22px 0 4px;font-size:16px;color:var(--ind)}
+.term{display:flex;gap:14px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--line)}.term:last-child{border-bottom:0}.term .ar{font-size:22px;flex:none;min-width:92px;color:var(--ind)}
+ol.wr{padding:0 22px 0 0;margin:6px 0;direction:rtl}ol.wr li{font-size:21px;line-height:1.9;margin:4px 0}
+.stat.dark{margin-top:0}.stat.dark b{color:var(--ind)}
+.sw{width:44px;height:44px;border-radius:50%;border:3px solid var(--line);padding:0}.sw.on{border-color:var(--ink)}
 </style></head><body>
 <div id="demo" hidden>Демо-режим: данные хранятся только в этом браузере</div>
-<header><div class="bar"><div class="logo"><span>Класс сарфа</span></div><span class="who-me" id="me"></span><button class="chip" id="bell" hidden aria-label="Сообщения"></button><button class="chip" id="logout" hidden>Выйти</button></div><nav id="nav"></nav></header>
+<header><div class="bar"><div class="logo"><span>Арабский язык</span></div><span class="who-me" id="me"></span><button class="chip" id="bell" hidden aria-label="Сообщения"></button><button class="chip" id="logout" hidden>Выйти</button></div><nav id="nav"></nav></header>
 <main id="app"><div class="loading">Загрузка…</div></main>
 <div class="ov" id="ov"></div><div class="toast" id="toast"></div>
-<script src="app.js?v=14"></script>
+<script src="app.js?v=15"></script>
 </body></html>

@@ -40,7 +40,7 @@ declare d date := private.local_today(u); it jsonb; v_qid text; v_ok boolean; r 
 begin
   for it in select * from jsonb_array_elements(p_items) loop
     v_qid := it->>'id'; v_ok := coalesce((it->>'ok')::boolean, false);
-    if v_qid is null or v_qid !~ '^[1-4]\.[0-9]{1,2}\.[0-9]{1,3}$' then continue; end if;
+    if v_qid is null or v_qid !~ '^([1-4]\.[0-9]{1,2}\.[0-9]{1,3}|n[1-3](\.[a-z0-9]{1,6}){2,3})$' then continue; end if;
     select * into r from question_progress where student_id=u and qid=v_qid for update;
     if not found then
       iv := case when v_ok then 3 else 1 end;
@@ -85,7 +85,7 @@ create or replace function public.quiz_start(p_key text) returns uuid language p
 declare u uuid := auth.uid(); t uuid;
 begin
   if u is null then raise exception 'Нужно войти'; end if;
-  if p_key !~ '^((practice|test):[1-4]\.[0-9]{1,2}|daily)$' then raise exception 'Недопустимые данные'; end if;
+  if p_key !~ '^((practice|test):([1-4]|1[1-3])\.[0-9]{1,3}|daily)$' then raise exception 'Недопустимые данные'; end if;
   delete from quiz_sessions where student_id=u and started_at < now() - interval '2 days';
   insert into quiz_sessions(student_id, key) values (u, p_key) returning id into t;
   return t;
