@@ -11,8 +11,9 @@ for n in sys.argv[1:]:
     mod = importlib.import_module('rich' + n)
     p = os.path.join(R, 'content', f'level{n}.json')
     d = json.load(open(p, encoding='utf-8'))
-    before = json.dumps([l['questions'] for l in d['lessons']], ensure_ascii=False)
+    before = [list(l['questions']) for l in d['lessons']]
     mod.apply_rich(d['lessons'])
-    assert before == json.dumps([l['questions'] for l in d['lessons']], ensure_ascii=False)
+    # старые вопросы остаются на своих местах; новые (на термины) только дописываются в конец проверочных уроков
+    assert all(l['questions'][:len(b)] == b and (l['review'] or len(l['questions']) == len(b)) for l, b in zip(d['lessons'], before))
     json.dump(d, open(p, 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
     print('уровень', n, '— тексты обновлены в', sum(1 for l in d['lessons'] if l.get('terms')), 'уроках')
