@@ -558,14 +558,21 @@ lesson(n=27, title='Итоговый экзамен курса', goal='40 воп
 
 def build():
     out = {'level': 4, 'title': 'Уровень 4. Итоговый: весь сарф', 'pass_pct': 85, 'sources': [SH_, LAM + ' (дополнение, без заучивания)', 'Аяты: Шамиля, чтение Хафса'], 'lessons': []}
+    from sharh4 import SHARH, SQ
+    rs = random.Random(404)
     for Ls in L:
         seen, qs = set(), []
         for x in Ls['practice']():
             key = (x['prompt'], x['ar'], x['options'][x['answer']])
             if key not in seen: seen.add(key); qs.append(x)
+        for n, pr, a, wrong, ex in SQ:
+            if n == Ls['n']:
+                o = wrong + [a]; rs.shuffle(o)
+                qs.append({'kind': 'sharh', 'prompt': pr, 'ar': '', 'options': o, 'answer': o.index(a), 'explain': ex})
         for i, x in enumerate(qs): x['id'] = f"4.{Ls['n']}.{i+1}"
         out['lessons'].append({k: Ls[k] for k in ('n', 'title', 'goal', 'theory')} | {
             'tables': Ls.get('tables', []), 'ayat': Ls.get('ayat', []), 'verses': Ls.get('verses'),
+            'sharh': SHARH.get(Ls['n'], []),
             'review': Ls.get('review', False), 'final': Ls.get('final', False),
             'test_n': 40 if Ls.get('final') else (20 if Ls.get('review') else 10), 'questions': qs})
     return out
