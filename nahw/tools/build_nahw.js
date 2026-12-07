@@ -41,9 +41,23 @@ function kindOf(q, M) {
   return 'sharh';
 }
 
+// Четвёртый (неверный) вариант для вопросов уровней 1–2, где их было три: src/opt4/levelN.json, ключ — id вопроса.
+// Добавляется только в конец списка, поэтому индекс ответа и порядок прежних вариантов не меняются.
+const OPT4 = {};
+for (const lv of [1, 2]) {
+  const f = path.join(SRC, 'opt4', `level${lv}.json`);
+  if (fs.existsSync(f)) Object.assign(OPT4, JSON.parse(fs.readFileSync(f, 'utf8')));
+}
+function withOpt4(o, id) {
+  const extra = OPT4[id];
+  if (!extra || o.length !== 3) return o.slice();
+  if (o.includes(extra)) throw new Error('opt4 duplicates an option: ' + id);
+  return o.concat([extra]);
+}
+
 function convQ(q, id, M) {
   return {
-    kind: kindOf(q, M), prompt: q.q, ar: '', options: q.o.slice(), answer: q.c,
+    kind: kindOf(q, M), prompt: q.q, ar: '', options: withOpt4(q.o, id), answer: q.c,
     explain: q.e || ('Источник: ' + q.src + '.'), src: q.src, id,
   };
 }
