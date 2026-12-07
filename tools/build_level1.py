@@ -274,11 +274,18 @@ def build():
            'sources': ['Программа уровня 1 курса сарфа', '«باكورة التعريف بالمهم من التصريف» с шархом «فتح الكريم اللطيف» (Шамиля №238)', 'Аяты: Шамиля, чтение Хафса'],
            'verbs': [{'madi': v.madi(), 'mudari': v.mudari(), 'masdar': v.masdar, 'ru': v.ru, 'bab': v.bab} for v in VERBS],
            'lessons': []}
+    from sharh1 import SHARH, SQ
+    rs = random.Random(101)
     for L in LESSONS:
         qs = L['practice']()
+        for n, pr, a, wrong, ex in SQ:
+            if n == L['n']:
+                o = wrong + [a]; rs.shuffle(o)
+                qs.append({'kind': 'sharh', 'prompt': pr, 'ar': '', 'options': o, 'answer': o.index(a), 'explain': ex})
         for i, x in enumerate(qs): x['id'] = f"1.{L['n']}.{i+1}"
         out['lessons'].append({k: L[k] for k in ('n','title','goal','theory') } | {
             'tables': L.get('tables', []), 'ayat': L.get('ayat', []), 'verses': L.get('verses'),
+            'sharh': SHARH.get(L['n'], []),
             'review': L.get('review', False), 'final': L.get('final', False),
             'test_n': 40 if L.get('final') else (20 if L.get('review') else 10), 'questions': qs})
     return out

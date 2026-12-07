@@ -124,7 +124,7 @@ const isT = () => D.me?.role === 'teacher';
 async function loadLevel(n) {
   if (D.content[n]) return D.content[n];
   const L = LEVELS.find(l => l.n === n); if (!L?.file) return null;
-  const r = await fetch(L.file + '?v=6'); D.content[n] = await r.json(); return D.content[n];
+  const r = await fetch(L.file + '?v=7'); D.content[n] = await r.json(); return D.content[n];
 }
 async function boot() {
   try {
@@ -225,11 +225,12 @@ function lessonView() {
   const ayat = (l.ayat || []).length ? `<div class="card" style="margin-top:14px"><h3>Из Корана <span class="mut small" style="font-weight:600">· чтение Хафса от Асыма</span></h3>${l.ayat.map(a => `<div class="ayah"><div class="ar">﴿${esc(a.text)}﴾</div><div class="mut small">${esc(a.sura)} (${a.sura_no}), ${a.ayah} · смысл: «${esc(a.meaning)}»</div><div class="small"><b>${arw(a.note)}</b></div></div>`).join('')}</div>` : '';
   const vhead = v => v.source.includes('لامية') ? 'Из «Ламийи» <span class="mut small" style="font-weight:600">· дополнительно, без заучивания</span>' : v.source.includes('شذا') ? 'Из «Шазы»' : v.source.includes('المفتاح') ? 'Из «Мифтаха»' : v.source.includes('مراح') ? 'Из «Мараха»' : 'Из «Бакуры»';
   const vs = [].concat(l.verses || []).map(v => `<div class="card" style="margin-top:14px"><h3>${vhead(v)}</h3>${v.lines.map(x => `<div class="ar verse">${esc(x.replace(' ... ', ' ۞ '))}</div>`).join('')}<p class="mut small">${arw(v.note)}<br>${arw(v.source)}</p></div>`).join('');
+  const sharh = (l.sharh || []).length ? `<div class="card" style="margin-top:14px"><h3>Шарх урока</h3>${l.sharh.map((x, i) => `<details class="sh"${i === 0 ? ' open' : ''}><summary>${arw(x.title)}</summary>${x.matn.map(m => `<div class="ar verse">${esc(m.replace(' ... ', ' ۞ '))}</div>`).join('')}${x.body.map(t => `<p>${arw(t)}</p>`).join('')}${x.src ? `<p class="mut small">${arw(x.src)}</p>` : ''}</details>`).join('')}</div>` : '';
   const need = l.test_n, pass = c.pass_pct;
   return `<button class="chip" data-act="back">← Уроки</button>
    <h1 style="margin:.4em 0 .1em">${n}. ${arw(l.title)}</h1><p class="mut" style="margin:0">${arw(l.goal)}</p>
    ${p ? `<p>${p.passed ? `<span class="tag ok">Пройден · лучший результат ${p.best}%</span>` : p.attempts ? `<span class="tag late">Лучший результат ${p.best}% · нужно ${pass}%</span>` : ''}</p>` : ''}
-   <div class="card" style="margin-top:14px">${l.theory.map(t => `<p>${arw(t)}</p>`).join('')}</div>${tables}${vs}${ayat}
+   <div class="card" style="margin-top:14px">${l.theory.map(t => `<p>${arw(t)}</p>`).join('')}</div>${sharh}${tables}${vs}${ayat}
    <div class="card sticky-act" style="margin-top:14px"><div class="row" style="gap:10px">
     ${l.final ? '' : `<button class="btn alt" data-quiz="practice">Упражнения · ${Math.min(20, l.questions.length)} вопросов</button>`}
     <button class="btn" data-quiz="test">${l.final ? 'Экзамен' : 'Тест'} · ${need} вопросов</button></div>
