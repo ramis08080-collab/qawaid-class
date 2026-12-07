@@ -200,7 +200,7 @@ details.sh{border-top:1px solid var(--line,#e5e7eb);padding:8px 0}details.sh:fir
 .verse{font-size:22px;line-height:1.9;text-align:center}
 td.tcell{font-size:22px;white-space:nowrap}
 #bell{position:relative;padding:7px 10px}#bell .cnt{position:absolute;top:-4px;right:-4px;background:#d33;color:#fff;border-radius:999px;font-size:11px;min-width:18px;height:18px;line-height:18px;text-align:center;padding:0 4px}
-nav.many{overflow-x:auto}nav.many button{font-size:13px!important;padding-left:6px!important;padding-right:6px!important;white-space:nowrap}
+@media(max-width:700px){nav.many{overflow-x:auto;justify-content:flex-start}nav.many button{font-size:13px!important;padding-left:8px!important;padding-right:8px!important;white-space:nowrap;flex:none}}
 #demo{background:#fff3c4;color:#5a4300;text-align:center;font-size:13px;font-weight:700;padding:4px 8px}
 .ov{position:fixed;inset:0;z-index:30;background:var(--bg);overflow:auto;display:none}.ov.show{display:block}
 
@@ -220,8 +220,8 @@ ol.wr{padding:0 22px 0 0;margin:6px 0;direction:rtl}ol.wr li{font-size:21px;line
 .sw{width:44px;height:44px;border-radius:50%;border:3px solid var(--line);padding:0}.sw.on{border-color:var(--ink)}
 </style></head><body>
 <div id="demo" hidden>Демо-режим: данные хранятся только в этом браузере</div>
-<header><div class="bar"><div class="logo"><span>Арабский язык</span></div><span class="who-me" id="me"></span><button class="chip" id="bell" hidden aria-label="Сообщения"></button><button class="chip" id="logout" hidden>Выйти</button></div><nav id="nav"></nav></header>
+<header><div class="bar"><div class="logo"><span>Арабский язык</span></div><span class="who-me" id="me"></span><button class="chip" id="bell" hidden aria-label="Сообщения"></button><button type="button" class="chip" id="thbtn" aria-label="Настройки" title="Настройки" style="min-height:36px;min-width:44px;padding:5px 9px;line-height:1;display:inline-flex;align-items:center;justify-content:center"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button><button class="btn alt sm" id="logout" hidden>Выйти</button></div><nav id="nav"></nav></header>
 <main id="app"><div class="loading">Загрузка…</div></main>
 <div class="ov" id="ov"></div><div class="toast" id="toast"></div>
-<script src="app.js?v=17"></script>
+<script src="app.js?v=18"></script>
 </body></html>
