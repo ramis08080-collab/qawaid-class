@@ -262,14 +262,21 @@ LESSONS = [
 
 def build():
     out = {'level': 3, 'title': 'Уровень 3. Слабые глаголы', 'pass_pct': 85, 'sources': [MAR, MIF, 'Аяты: Шамиля, чтение Хафса'], 'lessons': []}
+    from sharh3 import SHARH, SQ
+    rs = random.Random(303)
     for L in LESSONS:
         seen, qs = set(), []
         for x in L['practice']():
             key = (x['prompt'], x['ar'], x['options'][x['answer']])
             if key not in seen: seen.add(key); qs.append(x)
+        for n, pr, a, wrong, ex in SQ:
+            if n == L['n']:
+                o = wrong + [a]; rs.shuffle(o)
+                qs.append({'kind': 'sharh', 'prompt': pr, 'ar': '', 'options': o, 'answer': o.index(a), 'explain': ex})
         for i, x in enumerate(qs): x['id'] = f"3.{L['n']}.{i+1}"
         out['lessons'].append({k: L[k] for k in ('n', 'title', 'goal', 'theory')} | {
             'tables': L.get('tables', []), 'ayat': L.get('ayat', []), 'verses': L.get('verses'),
+            'sharh': SHARH.get(L['n'], []),
             'review': L.get('review', False), 'final': L.get('final', False),
             'test_n': 40 if L.get('final') else (20 if L.get('review') else 10), 'questions': qs})
     return out
