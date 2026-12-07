@@ -22,7 +22,7 @@ const LEVELS = [
 const LV = n => LEVELS.find(L => L.n === n);
 const CR = id => COURSES.find(c => c.id === id);
 const lvName = n => { const L = LV(n); return L ? `${CR(L.c).title} · уровень ${L.num}` : 'Уровень ' + n };
-const VER = 18;
+const VER = 20;
 
 /* ===== утилиты ===== */
 const $ = id => document.getElementById(id);
@@ -53,7 +53,7 @@ function themeHtml() {
   return `<div class="thp" role="dialog" aria-modal="true" aria-label="Настройки"><h3 style="margin:0 0 6px">Настройки</h3>
    <div class="mut small">Цвет</div><div class="thg">${THEMES.map(([k, n, a, s2]) => `<button type="button" data-th="${k}" class="${TH.t === k ? 'on' : ''}" aria-pressed="${TH.t === k}"><i style="background:linear-gradient(135deg,${a} 0 60%,${s2} 60% 100%)"></i><span>${n}</span></button>`).join('')}</div>
    <div class="mut small">Режим</div><div class="thm">${TMODES.map(([k, n]) => `<button type="button" class="chip ${TH.m === k ? 'on' : ''}" data-thm="${k}" aria-pressed="${TH.m === k}">${n}</button>`).join('')}</div>
-   ${D.me && isT() ? `<div class="mut small">Имя</div><form class="row" id="f-name" style="margin:8px 0 16px;gap:8px"><input type="text" id="nm" required value="${esc(D.me.full_name)}" style="flex:1;min-width:0" aria-label="Имя и фамилия"><button class="btn alt sm">Сохранить</button></form>` : ''}
+   ${D.me ? `<div class="mut small">Имя</div><form class="row" id="f-name" style="margin:8px 0 16px;gap:8px"><input type="text" id="nm" required value="${esc(D.me.full_name)}" style="flex:1;min-width:0" aria-label="Имя и фамилия"><button class="btn alt sm">Сохранить</button></form>${D.group && !isT() ? `<p class="mut small" style="margin:-6px 0 14px">Группа: <b>${esc(D.group.name)}</b> · ${esc(D.user?.email || '')}</p>` : ''}` : ''}
    <button type="button" class="btn" data-thx style="width:100%">Готово</button></div>`;
 }
 function openTheme() { let ov = document.querySelector('.thov'); if (!ov) { ov = document.createElement('div'); ov.className = 'thov'; document.body.appendChild(ov) } ov.innerHTML = themeHtml() }
@@ -107,6 +107,7 @@ function sbApi() {
     async record(items) { ok(await sb.rpc('record_answers', { p_items: items })) },
     async setGoal(g) { ok(await sb.rpc('set_daily_goal', { p_goal: g })) },
     async daily(tok, items) { return ok(await sb.rpc('daily_submit', { p_token: tok, p_items: items })) },
+    async quick(tok, items) { return ok(await sb.rpc('quick_submit', { p_token: tok, p_items: items })) },
     async setStudentName(sid, n) { ok(await sb.rpc('teacher_set_name', { p_student: sid, p_name: n })) },
     async moveStudent(sid, g) { ok(await sb.rpc('move_student', { p_student: sid, p_group: g })) },
     async tasks(g) { const t = ok(await sb.from('tasks').select('*, task_attempts(student_id,ok,n,finished_at,late)').eq('group_id', g).order('created_at', { ascending: false })); return t.map(x => ({ ...x, attempts: x.task_attempts || [] })) },
@@ -199,6 +200,13 @@ function demoApi() {
     async dailyDone(id) { return S.daily.some(x => x.student_id === id && x.day === today()) },
     async record(items) { record(uid(), items); save() },
     async setGoal(g) { if (!GOALS.includes(g)) throw new Error('Недопустимые данные'); prof(uid()).daily_goal = g; save() },
+    async quick(tok, items) {
+      const u = uid(), s = S.sessions.find(x => x.id === tok && x.student_id === u && !x.used && x.key === 'quick');
+      if (!s) throw new Error('Сессия устарела. Начните заново'); s.used = true;
+      if ((Date.now() - s.at) / 1000 < items.length * 1.5) { save(); throw new Error('Слишком быстро — ответы не засчитаны') }
+      record(u, items); const d = today(), k = items.filter(i => i.ok).length, had = S.xp.filter(x => x.student_id === u && x.day === d && x.source === 'quick').reduce((a, x) => a + x.amount, 0), got = Math.min(k, Math.max(0, 10 - had));
+      grant(u, 'quick', d, got); save(); return { xp: got };
+    },
     async daily(tok, items) {
       const u = uid(), s = S.sessions.find(x => x.id === tok && x.student_id === u && !x.used && x.key === 'daily');
       if (!s) throw new Error('Сессия устарела. Начните заново'); s.used = true;
@@ -210,11 +218,11 @@ function demoApi() {
     async setStudentName(sid, n) { if (n.trim().length < 2) throw new Error('Введите имя и фамилию'); prof(sid).full_name = n.trim(); save() },
     async moveStudent(sid, g) { const m = S.members.find(x => x.student_id === sid); if (m) { m.group_id = g; m.joined_at = new Date().toISOString() } save() },
     async tasks(g) { return S.tasks.filter(t => t.group_id === g).map(t => ({ ...t, attempts: S.att.filter(a => a.task_id === t.id) })).reverse() },
-    async myTasks(id) { const g = S.members.find(m => m.student_id === id)?.group_id; return S.tasks.filter(t => t.group_id === g).map(t => ({ ...t, mine: S.att.find(a => a.task_id === t.id && a.student_id === id) || null })).sort((a, b) => a.due < b.due ? -1 : 1) },
-    async createTask(t) { if (t.lesson_from > t.lesson_to || t.open_from > t.due) throw new Error('Проверьте уроки и даты'); S.tasks.push({ ...t, id: rid(), created_at: new Date().toISOString() }); save() },
+    async myTasks(id) { const g = S.members.find(m => m.student_id === id)?.group_id; return S.tasks.filter(t => t.group_id === g && (!t.students || t.students.includes(id))).map(t => ({ ...t, mine: S.att.find(a => a.task_id === t.id && a.student_id === id) || null })).sort((a, b) => a.due < b.due ? -1 : 1) },
+    async createTask(t) { if (t.open_from > t.due) throw new Error('Проверьте даты'); S.tasks.push({ ...t, id: rid(), created_at: new Date().toISOString() }); save() },
     async deleteTask(id) { S.tasks = S.tasks.filter(t => t.id !== id); S.att = S.att.filter(a => a.task_id !== id); save() },
     async taskStart(id) {
-      const u = uid(), t = S.tasks.find(x => x.id === id), d = today(); if (!t) throw new Error('Задание не найдено');
+      const u = uid(), t = S.tasks.find(x => x.id === id), d = new Date().toISOString(); if (!t) throw new Error('Задание не найдено');
       if (d < t.open_from) throw new Error('Задание ещё не открыто'); if (t.kind === 'exam' && d > t.due) throw new Error('Срок экзамена прошёл');
       if (S.att.some(a => a.task_id === id && a.student_id === u)) throw new Error('Попытка уже использована');
       const a = { task_id: id, student_id: u, started_at: new Date().toISOString(), finished_at: null, n: null, ok: null, late: d > t.due }; S.att.push(a); save(); return a.started_at;
@@ -278,6 +286,8 @@ const lastCourse = () => { const p = D.prog.slice().sort((a, b) => (a.updated_at
 
 /* ===== повторение дня ===== */
 function qIndex() { if (!QIDX) { QIDX = new Map(); for (const L of LEVELS) for (const l of (D.content[L.n]?.lessons || [])) for (const q of l.questions) QIDX.set(q.id, q) } return QIDX }
+function learned() { let c = []; for (const p of D.prog) if (p.passed || p.practiced) { const l = D.content[p.level]?.lessons.find(x => x.n === p.lesson); if (l && !l.review) c = c.concat(l.questions) } return c }
+function termOfDay() { let t = []; for (const p of D.prog) if (p.passed || p.practiced) { const l = D.content[p.level]?.lessons.find(x => x.n === p.lesson); if (l?.terms) t = t.concat(l.terms) } return t.length ? t[Math.floor(Date.now() / 864e5) % t.length] : null }
 async function refreshSrs() {
   D.srs = await API.srs(D.me.id);
   const goal = D.me.daily_goal || 15, idx = qIndex();
@@ -288,20 +298,23 @@ async function refreshSrs() {
     list = list.concat(cand.filter(q => !seen.has(q.id))).slice(0, goal);
   }
   D.plan = { goal, due: D.srs.dueN, list };
+  D.pool = learned();
 }
 const dailyPlan = () => D.plan || { goal: D.me.daily_goal || 15, due: 0, list: [] };
 function dailyCard() {
-  const pl = dailyPlan(), g = pl.goal;
-  const goals = GOALS.map(x => `<button class="chip ${x === g ? 'on' : ''}" data-goal="${x}">${x}</button>`).join('');
-  const body = pl.list.length < 3 ? '<p class="mut">Пройдите упражнения первого урока — и здесь появится ежедневное повторение.</p>'
-    : `<p class="mut" style="margin:.2em 0 12px">${D.dailyDone ? 'Норма на сегодня выполнена ✓ Можно повторить ещё.' : 'Вопросы из пройденного: сначала те, где были ошибки и подошёл срок.'} К повторению сегодня: <b>${pl.due}</b>.</p>
-       <button class="btn ${D.dailyDone ? 'alt' : ''}" data-daily="1">${D.dailyDone ? 'Повторить ещё' : 'Начать'} · ${plural(pl.list.length, 'вопрос', 'вопроса', 'вопросов')}</button>`;
-  return `<div class="card" style="margin-top:16px"><h3>Повторение дня ${D.dailyDone ? '<span class="tag ok">✓ +50</span>' : ''}</h3>${body}
-    <div class="row" style="margin-top:12px;align-items:center"><span class="mut small">Норма в день:</span>${goals}</div></div>`;
+  const pl = dailyPlan(), g = pl.goal, C = 2 * Math.PI * 34, done = D.dailyDone ? 1 : 0;
+  const head = `<div class="row" style="justify-content:space-between"><span class="tag">Норма · ${plural(g, 'вопрос', 'вопроса', 'вопросов')} в день</span><button class="chip" data-act="goal" style="min-height:32px;padding:4px 12px;font-size:13px">Изменить норму</button></div>
+    ${U.goalEdit ? `<div class="row" style="margin-top:10px">${GOALS.map(x => `<button class="chip ${x === g ? 'on' : ''}" data-goal="${x}">${x}</button>`).join('')}</div>` : ''}`;
+  const info = `<p class="mut small" style="margin:10px 0 0">Всего в повторении: <b>${D.srs.total}</b> · к повторению сегодня: <b>${pl.due}</b></p>`;
+  if (pl.list.length < 3) return `<div class="card">${head}<h3 style="margin-top:12px">Повторение дня</h3><p class="mut small">Пройдите упражнения первого урока — и здесь появится ежедневное повторение.</p></div>`;
+  return `<div class="card">${head}
+    <div style="display:flex;gap:16px;align-items:center;margin-top:14px"><div class="ring"><svg width="84" height="84" viewBox="0 0 84 84"><circle cx="42" cy="42" r="34" fill="none" stroke="var(--line)" stroke-width="9"/><circle cx="42" cy="42" r="34" fill="none" stroke="var(--ok)" stroke-width="9" stroke-linecap="round" stroke-dasharray="${C * done} ${C}"/></svg><b>${done ? g : 0}/${g}</b></div>
+     <div><h3 style="margin:0">${done ? 'Норма на сегодня выполнена' : `Сегодня: ${plural(pl.list.length, 'вопрос', 'вопроса', 'вопросов')} на повторение`}</h3><p class="mut small" style="margin:4px 0 0">${done ? 'Можно повторить ещё — очки за норму уже начислены.' : 'Сначала те, где были ошибки и подошёл срок. За норму — +50 очков.'}</p></div></div>
+    <button class="btn ${done ? 'alt' : ''}" data-daily="1" style="width:100%;margin-top:14px">${done ? 'Повторить ещё' : 'Начать'}</button>${info}</div>`;
 }
 
 /* ===== экраны ===== */
-const NAV = { st: [['home', 'Главная'], ['lessons', 'Уроки'], ['stats', 'Прогресс'], ['settings', 'Настройки']], te: [['groups', 'Группа'], ['tasks', 'Задания'], ['progress', 'Статистика'], ['exam', 'Экзамен'], ['messages', 'Сообщения'], ['lessons', 'Уроки']] };
+const NAV = { st: [['home', 'Главная'], ['lessons', 'Уроки'], ['tasks', 'Задания'], ['stats', 'Прогресс']], te: [['groups', 'Группа'], ['tasks', 'Задания'], ['progress', 'Статистика'], ['exam', 'Экзамен'], ['messages', 'Сообщения'], ['lessons', 'Уроки']] };
 function nav() { $('nav').classList.toggle('many', isT()); $('nav').innerHTML = NAV[isT() ? 'te' : 'st'].map(([k, t]) => `<button data-tab="${k}" class="${U.tab === k ? 'on' : ''}">${t}</button>`).join('') }
 function render() {
   $('demo').hidden = !DEMO;
@@ -335,16 +348,24 @@ const joinView = () => `<div class="auth"><div class="cover"><div class="ar big"
 
 const V = {
   home() {
-    const me = D.board.slice().sort((a, b) => b.xp - a.xp), pos = me.findIndex(x => x.id === D.me.id) + 1, lc = lastCourse(), nx = lc && nextLesson(lc);
-    const d = today(), tn = D.tasks.filter(t => !t.mine && d >= t.open_from && (t.kind === 'hw' || d <= t.due)).length;
-    return `<section class="cover hero"><div><div style="opacity:.85;font-weight:700">${esc(D.group.name)}</div><h1 style="margin:.2em 0">Изучение арабского языка</h1>
-     <div class="stat"><div><b>${D.me.xp}</b>очков · ранг ${Math.floor(D.me.xp / 200) + 1}</div><div><b>${D.me.streak || 0}</b>дней подряд</div><div><b>${D.prog.filter(p => p.passed).length}</b>уроков пройдено</div></div></div>
-     <div class="ar big" style="text-align:center">اللُّغَةُ الْعَرَبِيَّةُ</div></section>
+    const me = D.me, xpIn = me.xp % 200, rank = Math.floor(me.xp / 200) + 1, dn = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'], d = today(), ti = (new Date(d + 'T12:00:00Z').getUTCDay() + 6) % 7;
+    const act = me.last_active === d ? 1 : 0, run = me.streak && (me.last_active === d || me.last_active === addDays(d, -1)) ? me.streak : 0;
+    const week = dn.map((_, i) => { const back = ti - i; if (back < 0) return 0; const end = act ? 0 : 1; return back >= end && back < end + run ? 1 : 0 });
+    const board = D.board.slice().sort((a, b) => b.xp - a.xp), lc = lastCourse() || 'nahw', nx = nextLesson(lc), p = D.tasks.find(taskOpen), td = termOfDay();
+    const tabs = ['week', 'day', 'all'].map(x => `<button class="chip ${U.period === x ? 'on' : ''}" data-period="${x}">${{ day: 'Сегодня', week: 'Неделя', all: 'Всё время' }[x]}</button>`).join('');
+    return `${dailyCard()}
+     <section class="cover" style="margin-top:14px"><div><div class="ar big">أَهْلًا وَسَهْلًا</div><p>${esc(me.full_name)}, рады вас видеть! Несколько минут в день — и правила запомнятся.</p>
+      <div class="stat"><div><b>${run}</b>дней подряд</div><div><b>${me.xp}</b>очков</div><div><b>${rank}</b>ранг</div></div>
+      <div class="lvl"><i style="width:${xpIn / 2}%"></i></div><p class="small">${200 - xpIn} очков до ранга ${rank + 1}</p></div>
+      <div><div class="small" style="opacity:.85">Эта неделя</div><div class="week">${week.map((x, i) => `<div class="day ${x ? 'd' : ''} ${i === ti ? 't' : ''}">${dn[i]}</div>`).join('')}</div>
+      <button class="btn sun" style="width:100%;margin-top:16px" data-act="quick" ${(D.pool || []).length >= 4 ? '' : 'disabled'}>Быстрая тренировка</button></div></section>
      ${COURSES.map(courseCard).join('')}
-     ${nx ? `<div class="card" style="margin-top:16px"><div class="mut small">Продолжить · ${lvName(nx.lv)}</div><h3 style="margin:.2em 0">${nx.n}. ${arw(nx.title)}</h3><p class="mut" style="margin:.2em 0 12px">${arw(nx.goal)}</p><button class="btn" data-open="${nx.lv}:${nx.n}">Открыть урок</button></div>` : ''}
-     <div class="card" style="margin-top:16px"><h3>Задания от учителя${tn ? `: ${tn}` : ''}</h3><p class="mut" style="margin:.2em 0 12px">${tn ? 'Есть невыполненные задания.' : 'Новых заданий нет.'}</p><button class="btn ${tn ? '' : 'alt'}" data-tab="tasks">Открыть задания</button></div>
-     ${dailyCard()}
-     <div class="card" style="margin-top:16px"><h3>Рейтинг группы за неделю</h3>${boardList(me.slice(0, 5))}${pos > 5 ? `<p class="mut small">Ваше место: ${pos}</p>` : ''}</div>`;
+     <div class="grid" style="margin-top:14px">
+      <div class="card">${nx ? `<span class="tag">Рекомендуем</span><h3 style="margin-top:8px">${lvName(nx.lv)} · урок ${nx.n}</h3><p class="mut small" style="margin:0 0 12px">${arw(nx.title)}</p><button class="btn" data-open="${nx.lv}:${nx.n}">Открыть урок</button>` : `<span class="tag ok">Все уроки пройдены</span><h3 style="margin-top:8px">Отлично!</h3><p class="mut small">Новые уроки появятся здесь.</p>`}</div>
+      <div class="card">${p ? `<span class="tag late">${p.kind === 'exam' ? 'Экзамен' : 'Задание'} до ${fmtDT(p.due)}</span><h3 style="margin-top:8px">${esc(p.title)}</h3><p class="mut small" style="margin:0 0 12px">${plural(p.n, 'вопрос', 'вопроса', 'вопросов')}${p.kind === 'exam' ? ` · ${p.minutes} мин` : ''}</p><button class="btn" data-task="${p.id}">${p.kind === 'exam' ? 'Начать экзамен' : 'Выполнить'}</button>` : `<span class="tag ok">Все задания сданы</span><h3 style="margin-top:8px">Отлично!</h3><p class="mut small">Новые задания появятся здесь.</p>`}</div>
+      ${td ? `<div class="card" style="text-align:center"><span class="tag">Термин дня</span><div class="ar" style="font-size:42px;margin:6px 0">${esc(td.ar)}</div><div class="mut">${arw(td.ru)}</div></div>` : ''}
+     </div>
+     <h2>Рейтинг группы «${esc(D.group.name)}»</h2><div class="row" style="margin:10px 0">${tabs}</div>${boardList(board.slice(0, 10))}${board.findIndex(x => x.id === me.id) >= 10 ? `<p class="mut small">Ваше место: ${board.findIndex(x => x.id === me.id) + 1}</p>` : ''}`;
   },
   lessons() {
     if (!U.course) return `<h2>Уроки</h2>${COURSES.map(courseCard).join('')}`;
@@ -366,14 +387,6 @@ const V = {
     return `<h2>Прогресс</h2><div class="card"><div class="stat dark"><div><b>${D.me.xp}</b>очков</div><div><b>${Math.floor(D.me.xp / 200) + 1}</b>ранг</div><div><b>${D.me.streak || 0}</b>дней подряд</div><div><b>${D.srs.total}</b>вопросов в повторении</div></div></div>
      ${COURSES.map(c => `<h3 style="margin-top:20px">${c.title} (${c.sub})</h3><div class="list">${rows(c)}</div>`).join('')}
      <h3 style="margin-top:20px">Рейтинг группы</h3><div class="row" style="margin:10px 0">${tabs}</div><div class="card">${boardList(D.board.slice().sort((a, b) => b.xp - a.xp))}</div>`;
-  },
-  settings() {
-    const goals = GOALS.map(x => `<button class="chip ${x === (D.me.daily_goal || 15) ? 'on' : ''}" data-goal="${x}">${x}</button>`).join('');
-    return `<h2>Настройки</h2><form class="form card" id="f-name"><h3>Имя</h3><div><label for="nm">Имя и фамилия</label><input type="text" id="nm" required value="${esc(D.me.full_name)}"></div><button class="btn">Сохранить</button></form>
-     ${isT() ? '' : `<div class="card" style="margin-top:16px"><h3>Группа</h3><p style="margin:0">${esc(D.group.name)}</p></div>
-     <div class="card" style="margin-top:16px"><h3>Норма повторения в день</h3><div class="row">${goals}</div><p class="mut small" style="margin:.6em 0 0">Столько вопросов из пройденного приложение даёт каждый день. За выполненную норму — +50 очков.</p></div>`}
-     <div class="card" style="margin-top:16px"><h3>Оформление</h3><p class="mut" style="margin:.2em 0 12px">Цвет и светлый или тёмный режим.</p><button class="btn alt" data-gear="1">Выбрать оформление</button></div>
-     <div class="card" style="margin-top:16px"><h3>Аккаунт</h3><p class="mut" style="margin:.2em 0 12px">${esc(D.user.email || '')}</p><button class="btn alt" id="logout2">Выйти</button></div>`;
   },
   rating() {
     const tabs = ['day', 'week', 'all'].map(p => `<button class="chip ${U.period === p ? 'on' : ''}" data-period="${p}">${{ day: 'Сегодня', week: 'Неделя', all: 'Всё время' }[p]}</button>`).join('');
@@ -419,33 +432,53 @@ const visGroups = () => D.groups.filter(g => U.sec === 'all' || g.gender === U.s
 const MON = ['янв.', 'февр.', 'мар.', 'апр.', 'мая', 'июн.', 'июл.', 'авг.', 'сент.', 'окт.', 'нояб.', 'дек.'];
 const fmtS = d => { const [, m, day] = d.split('-'); return +day + ' ' + MON[m - 1] };
 const fmtD = d => d ? d.split('-').reverse().join('.') : '';
-const taskMeta = t => `${lvName(t.level)}, уроки ${t.lesson_from}–${t.lesson_to} · ${plural(t.n, 'вопрос', 'вопроса', 'вопросов')}${t.kind === 'exam' ? ` · ${t.minutes} мин` : ''} · ${t.kind === 'exam' ? `с ${fmtD(t.open_from)} по ${fmtD(t.due)}` : `сдать до ${fmtD(t.due)}`}`;
+const fmtDT = x => new Date(x).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const dtLocal = ms => { const x = new Date(ms - new Date().getTimezoneOffset() * 60000); return x.toISOString().slice(0, 16) };
+const taskLessons = t => t.lessons?.length ? t.lessons.map(x => x.split('.').map(Number)) : Array.from({ length: t.lesson_to - t.lesson_from + 1 }, (_, i) => [t.level, t.lesson_from + i]);
+const taskMeta = t => { const ls = taskLessons(t), lv = [...new Set(ls.map(x => x[0]))], ex = t.kind === 'exam';
+  return `${lv.map(lvName).join(', ')} · ${plural(ls.length, 'урок', 'урока', 'уроков')} · ${plural(t.n, 'вопрос', 'вопроса', 'вопросов')}${ex ? ` · ${t.minutes} мин` : ''} · ${ex ? `с ${fmtDT(t.open_from)} по ${fmtDT(t.due)}` : `сдать до ${fmtDT(t.due)}`}${t.pass_pct ? ` · проходной балл ${t.pass_pct}%` : ''}` };
+const taskVis = t => t.kind === 'hw' || (t.show_results !== false && Date.now() > +new Date(t.due));   // виден ли ученику результат
+const passTag = (t, a) => t.pass_pct ? (a.ok / a.n * 100 >= t.pass_pct ? ' · сдан' : ' · не сдан') : '';
+function taskAct(t) {
+  const a = t.mine, now = Date.now(), open = +new Date(t.open_from), due = +new Date(t.due);
+  if (a?.finished_at) return taskVis(t) ? `<span class="tag ${t.pass_pct && a.ok / a.n * 100 < t.pass_pct ? 'late' : 'ok'}">${a.ok} из ${a.n}${passTag(t, a)}${a.late ? ' · с опозданием' : ''}</span>` : `<span class="tag ok">сдано${t.show_results !== false ? ' · результат после закрытия' : ''}</span>`;
+  if (a) return '<span class="tag late">попытка прервана</span>';
+  if (now < open) return `<span class="tag">откроется ${fmtDT(t.open_from)}</span>`;
+  if (t.kind === 'exam' && now > due) return '<span class="tag late">срок прошёл</span>';
+  return `<button class="btn sm" data-task="${t.id}">${t.kind === 'exam' ? 'Начать экзамен' : 'Выполнить'}</button>`;
+}
+const taskOpen = t => !t.mine && Date.now() >= +new Date(t.open_from) && (t.kind === 'hw' || Date.now() <= +new Date(t.due));
 function tasksStudent() {
-  const d = today();
-  const row = t => { const a = t.mine; let act;
-    if (a?.finished_at) act = `<span class="tag ok">${a.ok} из ${a.n}${a.late ? ' · с опозданием' : ''}</span>`;
-    else if (a) act = '<span class="tag late">попытка прервана</span>';
-    else if (d < t.open_from) act = `<span class="tag">откроется ${fmtD(t.open_from)}</span>`;
-    else if (t.kind === 'exam' && d > t.due) act = '<span class="tag late">срок прошёл</span>';
-    else act = `<button class="btn sm" data-task="${t.id}">${t.kind === 'exam' ? 'Начать экзамен' : 'Выполнить'}</button>`;
-    return `<div class="item" style="flex-wrap:wrap"><div class="grow"><b>${esc(t.title)}</b> <span class="tag">${t.kind === 'exam' ? 'экзамен' : 'домашнее задание'}</span><div class="mut small">${taskMeta(t)}${t.kind === 'hw' && !a && d > t.due ? ' · <b>срок прошёл, сдайте с опозданием</b>' : ''}</div></div>${act}</div>` };
-  return `<h2>Задания</h2><p class="mut small">Попытка одна. Экзамен идёт по времени; домашнее задание — 3 очка за верный ответ и +20 за все верные.</p><div class="list">${D.tasks.map(row).join('') || '<p class="mut">Учитель пока ничего не задал.</p>'}</div>`;
+  const row = t => `<div class="item" style="flex-wrap:wrap"><div class="grow"><b>${esc(t.title)}</b> <span class="tag">${t.kind === 'exam' ? 'экзамен' : 'домашнее задание'}</span><div class="mut small">${taskMeta(t)}${t.kind === 'hw' && !t.mine && Date.now() > +new Date(t.due) ? ' · <b>срок прошёл, сдайте с опозданием</b>' : ''}</div></div>${taskAct(t)}</div>`;
+  return `<h1>Задания</h1><p class="mut small">Попытка одна. Экзамен идёт по времени; домашнее задание — 3 очка за верный ответ и +20 за все верные.</p><div class="list">${D.tasks.map(row).join('') || '<p class="mut">Учитель пока ничего не задал.</p>'}</div>`;
+}
+function lessonTree() {
+  return COURSES.map(c => LEVELS.filter(L => L.c === c.id).map(L => {
+    const ls = (D.idx[L.n]?.lessons || []).filter(l => !l.review), units = [];
+    for (const l of ls) { const u = l.unit || ''; if (u && units.length && units[units.length - 1].u === u) units[units.length - 1].ls.push(l); else units.push({ u, ls: [l] }) }
+    const box = (label, arr) => `<label class="ck"><input type="checkbox" name="les" value="${arr.map(l => L.n + '.' + l.n).join(',')}"> ${label}</label>`;
+    return `<details class="tree"><summary>${c.title} · уровень ${L.num} <span class="mut small">${esc(L.title)}</span></summary><label class="ck"><input type="checkbox" data-all="1"> <b>Весь уровень</b> <span class="mut small">(${plural(ls.length, 'урок', 'урока', 'уроков')})</span></label>
+      ${units.map(x => x.u ? box(`${arw(x.u.replace(/\s*\(\d+ уро\S+\)$/, ''))} <span class="mut small">(уроки ${x.ls[0].n}${x.ls.length > 1 ? '–' + x.ls[x.ls.length - 1].n : ''})</span>`, x.ls) : x.ls.map(l => box(`${l.n}. ${arw(l.title)}`, [l])).join('')).join('')}</details>`;
+  }).join('')).join('');
 }
 function tasksTeacher(kind) {
   if (!U.grp) return '<p class="mut">Сначала создайте группу.</p>';
-  const d = today(), ex = kind === 'exam', list = D.tasks.filter(t => t.kind === kind);
-  const res = t => D.members.map(m => { const a = t.attempts.find(x => x.student_id === m.id); return `<tr><td>${esc(m.full_name)}</td><td class="n">${a?.finished_at ? `<b>${a.ok} из ${a.n}</b> (${Math.round(a.ok / a.n * 100)}%)${a.late ? ' · поздно' : ''}` : a ? 'прервал(а)' : '<span class="mut">не сдавал(а)</span>'}</td></tr>` }).join('');
+  const ex = kind === 'exam', list = D.tasks.filter(t => t.kind === kind), now = Date.now();
+  const res = t => D.members.filter(m => !t.students || t.students.includes(m.id)).map(m => { const a = t.attempts.find(x => x.student_id === m.id); return `<tr><td>${esc(m.full_name)}</td><td class="n">${a?.finished_at ? `<b>${a.ok} из ${a.n}</b> (${Math.round(a.ok / a.n * 100)}%)${passTag(t, a)}${a.late ? ' · поздно' : ''}` : a ? 'прервал(а)' : '<span class="mut">не сдавал(а)</span>'}</td></tr>` }).join('');
   return `<h1>${ex ? 'Экзамен' : 'Задания'}</h1>${groupSel()}
-   <form class="form card" id="f-task" data-kind="${kind}" style="margin-top:12px"><h3>${ex ? 'Новый экзамен' : 'Новое домашнее задание'}</h3>
-    <p class="mut small" style="margin:0">${ex ? 'Идёт по времени, одна попытка, в указанные дни. Очков не даёт.' : 'Тест по вопросам выбранных уроков, одна попытка. 3 очка за верный ответ и +20 за все верные.'}</p>
-    <div><label for="tt">Название</label><input type="text" id="tt" required maxlength="120" placeholder="${ex ? 'Например: Экзамен по бабу 1' : 'Например: Признаки имени'}"></div>
-    <div class="row" style="gap:10px"><div style="flex:2;min-width:150px"><label for="tl">Уровень</label><select id="tl">${LEVELS.map(L => `<option value="${L.n}">${CR(L.c).title} ${L.num}</option>`).join('')}</select></div>
-     <div style="flex:1"><label for="tf">Уроки с</label><input type="text" inputmode="numeric" id="tf" value="1" required></div><div style="flex:1"><label for="to">по</label><input type="text" inputmode="numeric" id="to" value="3" required></div></div>
-    <div class="row" style="gap:10px"><div style="flex:1"><label for="tn">Вопросов</label><input type="text" inputmode="numeric" id="tn" value="${ex ? 20 : 15}" required></div>${ex ? '<div style="flex:1"><label for="tm">Минут</label><input type="text" inputmode="numeric" id="tm" value="20" required></div>' : ''}</div>
-    <div class="row" style="gap:10px"><div style="flex:1"><label for="ts">Открыть с</label><input type="date" id="ts" value="${d}" required></div><div style="flex:1"><label for="td">${ex ? 'Закрыть' : 'Срок'}</label><input type="date" id="td" value="${addDays(d, ex ? 2 : 7)}" required></div></div>
-    <button class="btn">Задать группе</button></form>
-   <h2>${ex ? 'Назначенные экзамены' : 'Заданные'}</h2>${list.map(t => `<div class="card" style="margin-top:12px"><div class="row" style="justify-content:space-between"><div><b>${esc(t.title)}</b><div class="mut small">${taskMeta(t)}</div></div><button class="btn sm del" data-deltask="${t.id}">Удалить</button></div>
-     <details style="margin-top:8px"><summary class="small" style="cursor:pointer;font-weight:700">Результаты: сдали ${t.attempts.filter(a => a.finished_at).length} из ${D.members.length}</summary><table><tbody>${res(t)}</tbody></table></details></div>`).join('') || `<p class="mut">Пока ничего не ${ex ? 'назначено' : 'задано'}.</p>`}`;
+   <h2>${ex ? 'Новый экзамен' : 'Новое домашнее задание'}</h2>
+   <form class="form card" id="f-task" data-kind="${kind}">
+    <div><label for="tt">Название</label><input type="text" id="tt" required maxlength="120" value="${ex ? 'Экзамен, ' + new Date().toLocaleString('ru-RU', { month: 'long', year: 'numeric' }) : ''}" placeholder="${ex ? '' : 'Например: Признаки имени'}"></div>
+    <div><label>${ex ? 'Какие уроки входят в экзамен' : 'По каким урокам задание'}</label><p class="mut small" style="margin:0 0 6px">Раскройте уровень и отметьте бабы или уроки. Можно выбрать из нескольких уровней.</p>${lessonTree()}</div>
+    <div class="row" style="gap:16px"><div><label for="tn">Вопросов</label><input type="text" inputmode="numeric" id="tn" value="${ex ? 30 : 15}" required style="width:90px"></div>${ex ? '<div><label for="tm">Минут</label><input type="text" inputmode="numeric" id="tm" value="40" required style="width:90px"></div>' : ''}</div>
+    <div class="row" style="gap:16px"><div><label for="ts">Открывается</label><input type="datetime-local" id="ts" value="${dtLocal(now)}" required style="width:auto"></div><div><label for="td">${ex ? 'Закрывается' : 'Срок сдачи'}</label><input type="datetime-local" id="td" value="${dtLocal(now + (ex ? 2 : 7) * 864e5)}" required style="width:auto"></div></div>
+    ${ex ? `<div><label for="tp">Проходной балл, % от всего экзамена</label><input type="text" inputmode="numeric" id="tp" value="85" style="width:90px"><p class="mut small" style="margin:6px 0 0">0 — без проходного балла.</p></div>
+    <label class="ck"><input type="checkbox" id="tsr" checked> <b>Показать ученикам результат после закрытия экзамена</b></label>` : ''}
+    <div><label>Кому</label><p class="mut small" style="margin:0 0 6px">Если никого не отметить, ${ex ? 'экзамен' : 'задание'} получит вся группа. Если отметить учеников, его увидят только они.</p>
+     <details class="tree"><summary>Только выбранным ученикам</summary>${D.members.map(m => `<label class="ck"><input type="checkbox" name="stu" value="${m.id}"> ${esc(m.full_name)}</label>`).join('') || '<p class="mut small">В группе пока нет учеников.</p>'}</details></div>
+    <button class="btn">${ex ? 'Создать экзамен' : 'Задать группе'}</button></form>
+   <h2>${ex ? 'Назначенные экзамены' : 'Заданные'}</h2>${list.map(t => `<div class="card" style="margin-top:12px"><div class="row" style="justify-content:space-between"><div><b>${esc(t.title)}</b>${t.students ? ` <span class="tag">выбранным: ${t.students.length}</span>` : ''}<div class="mut small">${taskMeta(t)}</div></div><button class="btn sm del" data-deltask="${t.id}">Удалить</button></div>
+     <details style="margin-top:8px"><summary class="small" style="cursor:pointer;font-weight:700">Результаты: сдали ${t.attempts.filter(a => a.finished_at).length} из ${t.students ? t.students.length : D.members.length}</summary><table><tbody>${res(t)}</tbody></table></details></div>`).join('') || `<p class="mut">Пока ничего не ${ex ? 'назначено' : 'задано'}.</p>`}`;
 }
 function messagesView() {
   const opts = [`<option value="all:">Всем ученикам</option>`, `<option value="class:m">Мужской класс</option>`, `<option value="class:f">Женский класс</option>`]
@@ -495,8 +528,9 @@ async function startQuiz(kind) {
 let TM = null;
 async function startTask(id) {
   const t = D.tasks.find(x => x.id === id); if (!t) return;
-  await loadLevel(t.level);
-  let pool = []; for (const l of D.content[t.level].lessons) if (!l.review && l.n >= t.lesson_from && l.n <= t.lesson_to) pool = pool.concat(l.questions);
+  const ls = taskLessons(t), lvs = [...new Set(ls.map(x => x[0]))], want = new Set(ls.map(x => x.join('.')));
+  await Promise.all(lvs.map(loadLevel));
+  let pool = []; for (const lv of lvs) for (const l of D.content[lv].lessons) if (!l.review && want.has(lv + '.' + l.n)) pool = pool.concat(l.questions);
   if (pool.length < 3) throw new Error('В этих уроках нет вопросов');
   const st = await API.taskStart(id);
   Q = { kind: 'task', task: t, list: shuf(pool).slice(0, t.n).map(q => ({ ...q, order: shuf(q.options.map((_, i) => i)) })), at: 0, ok: 0, first: 0, ans: null, pick: null, log: [], end: t.kind === 'exam' ? new Date(st).getTime() + t.minutes * 60000 : null };
@@ -508,7 +542,19 @@ async function finishTask() {
   $('ov').innerHTML = '<div class="qz"><div class="loading">Сохраняем результат…</div></div>'; let r = null;
   try { r = await API.taskSubmit(t.id, Q.first, k); await API.record(log).catch(() => {}); D.tasks = await API.myTasks(D.me.id); await refreshSrs(); D.me = await API.me(D.me.id); D.board = await API.board(U.period) } catch (e) { fail(e) }
   const ok = r ? r.ok : k;
-  $('ov').innerHTML = `<div class="qz"><div class="res"><div class="mut" style="font-weight:700">${t.kind === 'exam' ? 'Экзамен сдан' : 'Задание сдано'}</div><div class="score">${Math.round(ok / t.n * 100)}%</div><p>${ok} из ${t.n} верно${r?.xp ? ` · <b>+${r.xp} очков</b>` : ''}</p><p class="mut">Учитель увидит результат.</p><button class="btn" data-act="close">Готово</button></div></div>`;
+  $('ov').innerHTML = `<div class="qz"><div class="res"><div class="mut" style="font-weight:700">${t.kind === 'exam' ? 'Экзамен сдан' : 'Задание сдано'}</div>${taskVis(t) ? `<div class="score">${Math.round(ok / t.n * 100)}%</div><p>${ok} из ${t.n} верно${r?.xp ? ` · <b>+${r.xp} очков</b>` : ''}</p>` : `<p style="margin:16px 0">${t.show_results !== false ? 'Результат появится в «Заданиях» после закрытия экзамена: ' + fmtDT(t.due) + '.' : 'Результат сообщит учитель.'}</p>`}<p class="mut">Учитель увидит результат.</p><button class="btn" data-act="close">Готово</button></div></div>`;
+  Q = null;
+}
+async function startQuick() {
+  const list = shuf(D.pool || []).slice(0, 10); if (list.length < 4) return;
+  Q = { kind: 'quick', lv: null, n: null, list: list.map(q => ({ ...q, order: shuf(q.options.map((_, i) => i)) })), at: 0, ok: 0, first: 0, ans: null, pick: null, log: [], tok: API.start('quick').catch(e => { fail(e); return null }) };
+  $('ov').classList.add('show'); drawQ();
+}
+async function finishQuick() {
+  const total = Q.first, k = Q.ok, log = Q.log;
+  $('ov').innerHTML = '<div class="qz"><div class="loading">Сохраняем результат…</div></div>'; let r = null;
+  try { const tok = await Q.tok; if (!tok) throw new Error('Нет связи с сервером. Пройдите ещё раз'); r = await API.quick(tok, log); D.me = await API.me(D.me.id); await refreshSrs(); D.board = await API.board(U.period) } catch (e) { fail(e) }
+  $('ov').innerHTML = `<div class="qz"><div class="res"><div class="mut" style="font-weight:700">Тренировка завершена</div><div class="score">${Math.round(k / total * 100)}%</div><p>${k} из ${total} верно${r?.xp ? ` · <b>+${r.xp} очков</b>` : ''}</p><p class="mut">За быструю тренировку — до 10 очков в день.</p><button class="btn" data-act="close">Готово</button></div></div>`;
   Q = null;
 }
 async function startDaily() {
@@ -528,7 +574,7 @@ function drawQ() {
 function answer(i) {
   const q = Q.list[Q.at]; Q.pick = i; Q.ans = i === q.answer;
   if (!q.rep) { Q.first++; if (Q.ans) Q.ok++; Q.log.push({ id: q.id, ok: Q.ans }) }
-  if (!Q.ans && (Q.kind === 'practice' || Q.kind === 'daily') && !q.rep) Q.list.push({ ...q, rep: true, order: shuf(q.order) });   // ошибку повторить в конце
+  if (!Q.ans && (Q.kind === 'practice' || Q.kind === 'daily' || Q.kind === 'quick') && !q.rep) Q.list.push({ ...q, rep: true, order: shuf(q.order) });   // ошибку повторить в конце
   drawQ();
 }
 async function finishDaily() {
@@ -540,6 +586,7 @@ async function finishDaily() {
 }
 async function finish() {
   if (Q.kind === 'daily') return finishDaily();
+  if (Q.kind === 'quick') return finishQuick();
   if (Q.kind === 'task') return finishTask();
   const { kind, lv, n } = Q, total = Q.first, k = Q.ok, sc = Math.round(k / total * 100), pass = D.content[lv].pass_pct, log = Q.log;
   $('ov').innerHTML = '<div class="qz"><div class="loading">Сохраняем результат…</div></div>';
@@ -568,12 +615,14 @@ document.addEventListener('click', async e => {
     else if (d.level != null) { U.level = +d.level || null; render() }
     else if (d.quiz) startQuiz(d.quiz);
     else if (d.daily) startDaily();
+    else if (d.act === 'quick') startQuick();
+    else if (d.act === 'goal') { U.goalEdit = !U.goalEdit; render() }
     else if (d.task) await startTask(d.task);
     else if (b.id === 'bell') await openInbox();
     else if (d.edit) { const [mode, id] = d.edit.split(':'); U.edit = U.edit?.id === id && U.edit.mode === mode ? null : { id, mode }; render() }
         else if (d.deltask) { if (b.dataset.sure) { await API.deleteTask(d.deltask); D.tasks = await API.tasks(U.grp); render() } else { b.dataset.sure = 1; b.textContent = 'Точно удалить?' } }
     else if (d.delmsg) { if (b.dataset.sure) { await API.deleteMessage(d.delmsg); D.sent = await API.sent(); render() } else { b.dataset.sure = 1; b.textContent = 'Точно удалить?' } }
-    else if (d.goal) { await API.setGoal(+d.goal); D.me = await API.me(D.me.id); await refreshSrs(); render() }
+    else if (d.goal) { await API.setGoal(+d.goal); D.me = await API.me(D.me.id); await refreshSrs(); U.goalEdit = false; render() }
     else if (d.o != null && Q && Q.ans == null) answer(+d.o);
     else if (d.period) { U.period = d.period; D.board = await API.board(U.period, isT() ? U.grp : null); render() }
     else if (d.plevel) { U.plevel = +d.plevel; render() }
@@ -596,14 +645,17 @@ document.addEventListener('submit', async e => {
     if (f.id === 'f-join') { await API.join($('jc').value); toast('Вы в группе!'); await boot() }
     if (f.id === 'f-rename') { await API.setStudentName(U.edit.id, $('rn').value); U.edit = null; await loadMembers(); toast('Имя изменено'); render() }
     if (f.id === 'f-task') {
-      const num = id => parseInt($(id).value, 10), kind = f.dataset.kind;
-      const t = { kind, group_id: U.grp, teacher_id: D.me.id, title: $('tt').value.trim(), level: +$('tl').value, lesson_from: num('tf'), lesson_to: num('to'), n: num('tn'), minutes: kind === 'exam' ? num('tm') : null, open_from: $('ts').value, due: $('td').value };
-      const max = lastN(t.level);
-      if (!(t.lesson_from >= 1 && t.lesson_to <= max && t.lesson_from <= t.lesson_to)) throw new Error(`Уроки: от 1 до ${max}`);
+      const num = id => parseInt($(id)?.value, 10), kind = f.dataset.kind, ex = kind === 'exam';
+      const les = [...new Set([...f.querySelectorAll('input[name=les]:checked')].flatMap(x => x.value.split(',')))], stu = [...f.querySelectorAll('input[name=stu]:checked')].map(x => x.value);
+      if (!les.length) throw new Error('Отметьте хотя бы один урок');
+      const first = les.map(x => x.split('.').map(Number)).filter((x, _, a) => x[0] === a[0][0]);
+      const t = { kind, group_id: U.grp, teacher_id: D.me.id, title: $('tt').value.trim(), level: first[0][0], lesson_from: Math.min(...first.map(x => x[1])), lesson_to: Math.max(...first.map(x => x[1])), lessons: les, n: num('tn'), minutes: ex ? num('tm') : null,
+        open_from: new Date($('ts').value).toISOString(), due: new Date($('td').value).toISOString(), pass_pct: ex ? (num('tp') || 0) : 0, show_results: ex ? $('tsr').checked : true, students: stu.length ? stu : null };
       if (!(t.n >= 5 && t.n <= 60)) throw new Error('Вопросов: от 5 до 60');
-      if (kind === 'exam' && !(t.minutes >= 3 && t.minutes <= 180)) throw new Error('Минут: от 3 до 180');
-      if (t.open_from > t.due) throw new Error('Срок раньше даты открытия');
-      await API.createTask(t); D.tasks = await API.tasks(U.grp); toast('Задано'); render();
+      if (ex && !(t.minutes >= 3 && t.minutes <= 180)) throw new Error('Минут: от 3 до 180');
+      if (!(t.pass_pct >= 0 && t.pass_pct <= 100)) throw new Error('Проходной балл: от 0 до 100');
+      if (t.open_from >= t.due) throw new Error('Закрытие должно быть позже открытия');
+      await API.createTask(t); D.tasks = await API.tasks(U.grp); toast(ex ? 'Экзамен создан' : 'Задано'); render();
     }
     if (f.id === 'f-msg') { const [kind, target] = $('mk').value.split(':'); await API.sendMessage(kind, target, $('mt').value, $('mb').value); D.sent = await API.sent(); toast('Отправлено'); render() }
     if (f.id === 'f-grp') { const g = await API.createGroup($('gn').value.trim(), D.me.id, $('gg').value); D.groups.push(g); U.grp = g.id; if (U.sec !== 'all' && g.gender !== U.sec) U.sec = 'all'; await loadMembers(); D.tasks = await API.tasks(U.grp); toast('Группа создана'); render() }
@@ -612,6 +664,7 @@ document.addEventListener('submit', async e => {
 document.addEventListener('change', async e => {
   const el = e.target;
   try {
+    if (el.dataset.all) { el.closest('details').querySelectorAll('input[name=les]').forEach(x => x.checked = el.checked); return }
     if (el.id === 'g-sel') { U.grp = el.value; U.edit = null; await loadMembers(); D.tasks = await API.tasks(U.grp); render() }
     else if (el.dataset.mv && el.value) { await API.moveStudent(el.dataset.mv, el.value); await loadMembers(); toast('Ученик переведён'); render() }
   } catch (x) { fail(x) }
