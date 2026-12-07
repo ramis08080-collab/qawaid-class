@@ -22,7 +22,7 @@ const LEVELS = [
 const LV = n => LEVELS.find(L => L.n === n);
 const CR = id => COURSES.find(c => c.id === id);
 const lvName = n => { const L = LV(n); return L ? `${CR(L.c).title} · уровень ${L.num}` : 'Уровень ' + n };
-const VER = 22;
+const VER = 23;
 
 /* ===== утилиты ===== */
 const $ = id => document.getElementById(id);
@@ -500,8 +500,9 @@ function lessonView() {
   const tables = (l.tables || []).map(t => `<div class="card scroll" style="margin-top:14px"><h3>${arw(t.title)}</h3><table><thead><tr>${t.head.map(h => `<th>${arw(h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map(r => `<tr>${r.map(x => `<td class="${isAr(x) ? 'ar tcell' : ''}">${isAr(x) ? esc(x) : arw(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`).join('');
   const ayat = (l.ayat || []).length ? `<div class="card" style="margin-top:14px"><h3>Из Корана <span class="mut small" style="font-weight:600">· чтение Хафса от Асыма</span></h3>${l.ayat.map(a => `<div class="ayah"><div class="ar">﴿${esc(a.text)}﴾</div><div class="mut small">${esc(a.sura)} (${a.sura_no}), ${a.ayah}${a.meaning ? ` · смысл: «${esc(a.meaning)}»` : ''}</div>${a.note ? `<div class="small"><b>${arw(a.note)}</b></div>` : ''}</div>`).join('')}</div>` : '';
   const vhead = v => v.source.includes('لامية') ? 'Из «Ламийи» <span class="mut small" style="font-weight:600">· дополнительно, без заучивания</span>' : v.source.includes('شذا') ? 'Из «Шазы»' : v.source.includes('المفتاح') ? 'Из «Мифтаха»' : v.source.includes('مراح') ? 'Из «Мараха»' : 'Из «Бакуры»';
-  const vs = [].concat(l.verses || []).map(v => `<div class="card" style="margin-top:14px"><h3>${vhead(v)}</h3>${v.lines.map(x => `<div class="ar verse">${esc(x.replace(' ... ', ' ۞ '))}</div>`).join('')}<p class="mut small">${arw(v.note)}<br>${arw(v.source)}</p></div>`).join('');
-  const sharh = (l.sharh || []).length ? `<div class="card" style="margin-top:14px"><h3>Шарх урока</h3>${l.sharh.map((x, i) => `<details class="sh"${i === 0 ? ' open' : ''}><summary>${arw(x.title)}</summary>${x.matn.map(m => `<div class="ar verse">${esc(m.replace(' ... ', ' ۞ '))}</div>`).join('')}${x.body.map(t => `<p>${arw(t)}</p>`).join('')}${x.src ? `<p class="mut small">${arw(x.src)}</p>` : ''}</details>`).join('')}</div>` : '';
+  const bayt = m => typeof m === 'string' ? `<div class="ar verse">${esc(m.replace(' ... ', ' ۞ '))}</div>` : `<div class="bayt"><div class="ar verse">${esc(m.ar.replace(' ... ', ' ۞ '))}</div><p class="bm"><b>Смысл:</b> ${arw(m.ru)}</p>${(m.words || []).length ? `<p class="bw">${m.words.map(w => `<span><span class="ar">${esc(w[0])}</span> — ${esc(w[1])}</span>`).join('')}</p>` : ''}</div>`;
+  const vs = [].concat(l.verses || []).map(v => `<div class="card" style="margin-top:14px"><h3>${vhead(v)}</h3>${v.lines.map(bayt).join('')}<p class="mut small">${arw(v.note)}<br>${arw(v.source)}</p></div>`).join('');
+  const sharh = (l.sharh || []).length ? `<div class="card" style="margin-top:14px"><h3>Шарх урока</h3>${l.sharh.map((x, i) => `<details class="sh"${i === 0 ? ' open' : ''}><summary>${arw(x.title)}</summary>${x.matn.map(bayt).join('')}${x.body.map(t => `<p>${arw(t)}</p>`).join('')}${x.src ? `<p class="mut small">${arw(x.src)}</p>` : ''}</details>`).join('')}</div>` : '';
   const terms = (l.terms || []).length ? `<div class="card" style="margin-top:14px"><h3>Термины</h3>${l.terms.map(t => `<div class="term"><span class="ar">${esc(t.ar)}</span><span>${arw(t.ru)}</span></div>`).join('')}</div>` : '';
   const exs = (l.examples || []).length ? `<div class="card" style="margin-top:14px"><h3>Примеры</h3>${l.examples.map(x => `<div class="ayah"><div class="mut small" style="font-weight:700">${arw(x.label)}</div><div class="ar" style="font-size:22px">${esc(x.ar)}</div></div>`).join('')}</div>` : '';
   const wr = l.written && (l.written.ar || []).length ? `<div class="card" style="margin-top:14px"><h3>Письменное задание <span class="mut small" style="font-weight:600">· в тетради, проверяет учитель</span></h3><ol class="wr">${l.written.ar.map(x => `<li class="ar">${esc(x)}</li>`).join('')}</ol>${l.written.ru ? `<p class="mut small">${arw(l.written.ru)}</p>` : ''}</div>` : '';
