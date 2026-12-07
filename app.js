@@ -124,7 +124,7 @@ const isT = () => D.me?.role === 'teacher';
 async function loadLevel(n) {
   if (D.content[n]) return D.content[n];
   const L = LEVELS.find(l => l.n === n); if (!L?.file) return null;
-  const r = await fetch(L.file + '?v=11'); D.content[n] = await r.json(); return D.content[n];
+  const r = await fetch(L.file + '?v=12'); D.content[n] = await r.json(); return D.content[n];
 }
 async function boot() {
   try {
@@ -241,7 +241,8 @@ function lessonView() {
 let Q = null;
 async function startQuiz(kind) {
   const [lv, n] = U.lesson, l = D.content[lv].lessons.find(x => x.n === n);
-  const pick = kind === 'test' ? shuf(l.questions).slice(0, l.test_n) : shuf(l.questions).slice(0, 20);
+  const mix = n => { const sh = shuf(l.questions.filter(x => x.kind === 'sharh')).slice(0, Math.round(n / 4)); return shuf(sh.concat(shuf(l.questions.filter(x => x.kind !== 'sharh')).slice(0, n - sh.length))); };
+  const pick = l.review ? mix(kind === 'test' ? l.test_n : 20) : shuf(l.questions).slice(0, kind === 'test' ? l.test_n : 20);
   Q = { kind, lv, n, list: pick.map(q => ({ ...q, order: shuf(q.options.map((_, i) => i)) })), at: 0, ok: 0, first: 0, ans: null, pick: null, tok: isT() ? Promise.resolve(null) : API.start(`${kind}:${lv}.${n}`).catch(e => { fail(e); return null }) };
   $('ov').classList.add('show'); drawQ();
 }

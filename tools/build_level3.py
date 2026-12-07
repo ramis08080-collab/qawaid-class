@@ -279,6 +279,8 @@ def build():
             'sharh': SHARH.get(L['n'], []),
             'review': L.get('review', False), 'final': L.get('final', False),
             'test_n': 40 if L.get('final') else (20 if L.get('review') else 10), 'questions': qs})
+    from sharhq import add_review_sharh
+    add_review_sharh(out['lessons'], SQ, 3)
     return out
 
 if __name__ == '__main__':
