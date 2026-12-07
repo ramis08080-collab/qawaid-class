@@ -124,7 +124,7 @@ const isT = () => D.me?.role === 'teacher';
 async function loadLevel(n) {
   if (D.content[n]) return D.content[n];
   const L = LEVELS.find(l => l.n === n); if (!L?.file) return null;
-  const r = await fetch(L.file + '?v=2'); D.content[n] = await r.json(); return D.content[n];
+  const r = await fetch(L.file + '?v=3'); D.content[n] = await r.json(); return D.content[n];
 }
 async function boot() {
   try {
@@ -222,7 +222,7 @@ const boardList = rows => rows.length ? `<div class="list">${rows.map((r, i) => 
 function lessonView() {
   const [lv, n] = U.lesson, c = D.content[lv], l = c.lessons.find(x => x.n === n), p = pr(lv, n);
   const tables = (l.tables || []).map(t => `<div class="card scroll" style="margin-top:14px"><h3>${arw(t.title)}</h3><table><thead><tr>${t.head.map(h => `<th>${arw(h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map(r => `<tr>${r.map(x => `<td class="${isAr(x) ? 'ar tcell' : ''}">${isAr(x) ? esc(x) : arw(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`).join('');
-  const ayat = (l.ayat || []).length ? `<div class="card" style="margin-top:14px"><h3>Из Корана</h3>${l.ayat.map(a => `<div class="ayah"><div class="ar">﴿${esc(a.text)}﴾</div><div class="mut small">${esc(a.sura)} (${a.sura_no}), ${a.ayah} · смысл: «${esc(a.meaning)}»</div><div class="small"><b>${arw(a.note)}</b></div></div>`).join('')}</div>` : '';
+  const ayat = (l.ayat || []).length ? `<div class="card" style="margin-top:14px"><h3>Из Корана <span class="mut small" style="font-weight:600">· чтение Хафса от Асыма</span></h3>${l.ayat.map(a => `<div class="ayah"><div class="ar">﴿${esc(a.text)}﴾</div><div class="mut small">${esc(a.sura)} (${a.sura_no}), ${a.ayah} · смысл: «${esc(a.meaning)}»</div><div class="small"><b>${arw(a.note)}</b></div></div>`).join('')}</div>` : '';
   const vs = l.verses ? `<div class="card" style="margin-top:14px"><h3>${l.verses.source.includes('المفتاح') ? 'Из «Мифтаха»' : 'Из «Бакуры»'}</h3>${l.verses.lines.map(x => `<div class="ar verse">${esc(x.replace(' ... ', ' ۞ '))}</div>`).join('')}<p class="mut small">${arw(l.verses.note)}<br>${arw(l.verses.source)}</p></div>` : '';
   const need = l.test_n, pass = c.pass_pct;
   return `<button class="chip" data-act="back">← Уроки</button>
