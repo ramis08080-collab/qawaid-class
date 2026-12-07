@@ -22,7 +22,7 @@ const LEVELS = [
 const LV = n => LEVELS.find(L => L.n === n);
 const CR = id => COURSES.find(c => c.id === id);
 const lvName = n => { const L = LV(n); return L ? `${CR(L.c).title} · уровень ${L.num}` : 'Уровень ' + n };
-const VER = 24;
+const VER = 25;
 
 /* ===== утилиты ===== */
 const $ = id => document.getElementById(id);
@@ -83,7 +83,7 @@ function sbApi() {
     async join(code) { ok(await sb.rpc('join_group', { code })) },
     async progress(uid) { return ok(await sb.from('lesson_progress').select('*').eq('student_id', uid)) },
     async start(key) { return ok(await sb.rpc('quiz_start', { p_key: key })) },
-    async submit(tok, kind, level, lesson, n, k, pass) { return ok(await sb.rpc('lesson_submit', { p_token: tok, p_kind: kind, p_level: level, p_lesson: lesson, p_n: n, p_ok: k, p_pass_pct: pass })) },
+    async submit(tok, kind, level, lesson, n, k, pass, fin) { return ok(await sb.rpc('lesson_submit', { p_token: tok, p_kind: kind, p_level: level, p_lesson: lesson, p_n: n, p_ok: k, p_pass_pct: pass, p_final: !!fin })) },
     async board(period, g) { return ok(await sb.rpc('group_board', { p_period: period, p_group: g || null })) },
     async groups(uid) { return ok(await sb.from('groups').select('*').eq('teacher_id', uid).is('archived_at', null).order('created_at')) },
     async createGroup(name, uid, gender) { return ok(await sb.from('groups').insert({ name, teacher_id: uid, gender: gender || null }).select().single()) },
@@ -167,15 +167,16 @@ function demoApi() {
     },
     async progress(id) { return S.prog.filter(p => p.student_id === id) },
     async start(key) { const t = rid(); S.sessions.push({ id: t, key, at: Date.now(), student_id: uid() }); save(); return t },
-    async submit(tok, kind, level, lesson, n, k, pass) {
+    async submit(tok, kind, level, lesson, n, k, pass, fin) {
       const u = uid(), ref = level + '.' + lesson, s = S.sessions.find(x => x.id === tok && x.student_id === u && !x.used && x.key === kind + ':' + ref);
       if (!s) throw new Error('Сессия устарела. Начните заново'); s.used = true;
       if ((Date.now() - s.at) / 1000 < n * 1.5) { save(); throw new Error('Слишком быстро — ответы не засчитаны') }
       const sc = Math.round(k * 100 / n);
       let r = S.prog.find(p => p.student_id === u && p.level === level && p.lesson === lesson);
-      if (!r) { r = { student_id: u, level, lesson, best: 0, passed: false, attempts: 0, practiced: 0 }; S.prog.push(r) }
+      if (kind === 'test' && level <= 4 && !fin && !r?.passed && (r?.practice_best || 0) < 70) throw new Error('Сначала пройдите упражнения этого урока на 70%');
+      if (!r) { r = { student_id: u, level, lesson, best: 0, passed: false, attempts: 0, practiced: 0, practice_best: 0 }; S.prog.push(r) }
       const was = r.passed; let got = 0;
-      if (kind === 'practice') { r.practiced += k; const done = S.xp.filter(x => x.student_id === u && x.day === today() && x.source === 'practice' && x.ref === ref).reduce((a, x) => a + x.amount, 0); got = Math.min(k, Math.max(0, 30 - done)); grant(u, 'practice', ref, got) }
+      if (kind === 'practice') { r.practiced += k; r.practice_best = Math.max(r.practice_best || 0, sc); const done = S.xp.filter(x => x.student_id === u && x.day === today() && x.source === 'practice' && x.ref === ref).reduce((a, x) => a + x.amount, 0); got = Math.min(k, Math.max(0, 30 - done)); grant(u, 'practice', ref, got) }
       else {
         r.best = Math.max(r.best, sc); r.attempts++; r.passed = r.passed || sc >= pass;
         if (!S.xp.some(x => x.student_id === u && x.day === today() && x.source === 'test' && x.ref === ref)) { got = k * 2; grant(u, 'test', ref, got) }
@@ -377,7 +378,7 @@ const V = {
     const L = LV(U.level), ls = D.idx[L.n]?.lessons || []; let unit = '';
     return `<button class="chip" data-level="">← ${C.title}: уровни</button><div class="les"><h2>Уровень ${L.num}. ${esc(L.title)}</h2><p class="mut small">${arw(L.book)}</p>` + ls.map(l => {
       const p = pr(L.n, l.n), op = opened(L.n, l.n), hd = l.unit && l.unit !== unit ? `<h3 class="unit">${arw(l.unit.replace(/\s*\(\d+ уро\S+\)$/, ''))}</h3>` : ''; if (l.unit) unit = l.unit;
-      const st = p?.passed ? `<span class="tag ok">✓ ${p.best}%</span>` : p?.attempts ? `<span class="tag late">${p.best}%</span>` : op ? '' : '🔒';
+      const st = p?.passed ? `<span class="tag ok">✓ ${p.best}%</span>` : p?.attempts ? `<span class="tag late">${p.best}%</span>` : op ? (isSarf(L.n) && !isT() && !l.final ? `<span class="tag">${(p?.practice_best || 0) >= PRACT ? 'шаг 2 · тест' : 'шаг 1 · упражнения'}</span>` : '') : '🔒';
       return hd + `<button class="li" ${op ? `data-open="${L.n}:${l.n}"` : 'disabled style="opacity:.55"'}><span><span class="mut" style="margin-right:8px">${l.n}</span>${arw(l.title)}${l.review ? ' <span class="tag">проверка</span>' : ''}</span><span>${st}</span></button>`
     }).join('') + '</div>';
   },
@@ -506,15 +507,19 @@ function lessonView() {
   const terms = (l.terms || []).length ? `<div class="card" style="margin-top:14px"><h3>Термины</h3>${l.terms.map(t => `<div class="term"><span class="ar">${esc(t.ar)}</span><span>${arw(t.ru)}</span></div>`).join('')}</div>` : '';
   const exs = (l.examples || []).length ? `<div class="card" style="margin-top:14px"><h3>Примеры</h3>${l.examples.map(x => `<div class="ayah"><div class="mut small" style="font-weight:700">${arw(x.label)}</div><div class="ar" style="font-size:22px">${esc(x.ar)}</div></div>`).join('')}</div>` : '';
   const wr = l.written && (l.written.ar || []).length ? `<div class="card" style="margin-top:14px"><h3>Письменное задание <span class="mut small" style="font-weight:600">· в тетради, проверяет учитель</span></h3><ol class="wr">${l.written.ar.map(x => `<li class="ar">${esc(x)}</li>`).join('')}</ol>${l.written.ru ? `<p class="mut small">${arw(l.written.ru)}</p>` : ''}</div>` : '';
-  const need = l.test_n, pass = c.pass_pct, sarf = isSarf(lv);
+  const need = l.test_n, pass = c.pass_pct, sarf = isSarf(lv), pbest = p?.practice_best || 0, pdone = pbest >= PRACT || !!p?.passed, topen = testOpen(lv, n);
   return `<button class="chip" data-act="back">← ${lvName(lv)}</button>
    <h1 style="margin:.4em 0 .1em">${n}. ${arw(l.title)}</h1><p class="mut" style="margin:0">${arw(l.goal)}</p>
    ${p ? `<p>${p.passed ? `<span class="tag ok">Пройден · лучший результат ${p.best}%</span>` : p.attempts ? `<span class="tag late">Лучший результат ${p.best}% · нужно ${pass}%</span>` : ''}</p>` : ''}
    <div class="card" style="margin-top:14px">${l.theory.map(t => `<p>${arw(t)}</p>`).join('')}</div>${terms}${exs}${sharh}${tables}${vs}${ayat}${wr}
-   <div class="card sticky-act" style="margin-top:14px"><div class="row" style="gap:10px">
-    ${l.final ? '' : `<button class="btn alt" data-quiz="practice">Упражнения · ${sarf ? '20 заданий' : Math.min(20, l.questions.length) + ' вопросов'}</button>`}
-    <button class="btn" data-quiz="test">${l.final ? 'Экзамен' : 'Тест'} · ${need} вопросов${sarf && pronTables(l).length ? ' + таблица' : ''}</button></div>
-    ${sarf ? `<p class="mut small" style="margin:.6em 0 0"><b>Упражнения</b> — тренировка: ${[(l.terms || []).length ? 'карточки терминов' : '', l.questions.some(q => rootItem(q)) ? 'поиск корня' : '', pronTables(l).length ? 'таблица спряжения' : '', 'вопросы'].filter(Boolean).join(', ')}. Подсказка после каждого ответа, ошибки повторяются в конце. 1 очко за верный ответ (до 30 в день на урок).</p><p class="mut small" style="margin:.4em 0 0"><b>${l.final ? 'Экзамен' : 'Тест'}</b> — проверка без подсказок, разбор ошибок в конце. Открывает следующий урок при ${pass}% верных. 2 очка за ответ раз в день, +50 за первое прохождение.</p>` : `<p class="mut small" style="margin:.6em 0 0">Тест открывает следующий урок при ${pass}% верных. Упражнения: 1 очко за верный ответ (до 30 в день на урок), тест: 2 очка за ответ раз в день, +50 за первое прохождение.</p>`}</div>`;
+   <div class="card sticky-act" style="margin-top:14px">
+    ${sarf && !l.final ? `<div class="steps">
+      <div class="step"><div class="sn ${pdone ? 'ok' : ''}">${pdone ? '✓' : '1'}</div><div class="sb"><b>Шаг 1. Упражнения</b><span class="mut small">${pdone ? `Пройдено · лучший результат ${pbest}%` : pbest ? `Лучший результат ${pbest}% · нужно ${PRACT}%` : `Тренировка: ${[(l.terms || []).length ? 'термины' : '', l.questions.some(q => rootItem(q)) ? 'корень' : '', pronTables(l).length ? 'таблица' : '', 'вопросы'].filter(Boolean).join(', ')}. Нужно ${PRACT}% верных`}</span></div><button class="btn ${topen ? 'alt' : ''} sm" data-quiz="practice">${pdone ? 'Повторить' : 'Начать'}</button></div>
+      <div class="step ${topen ? '' : 'off'}"><div class="sn ${p?.passed ? 'ok' : ''}">${p?.passed ? '✓' : topen ? '2' : '🔒'}</div><div class="sb"><b>Шаг 2. Тест</b><span class="mut small">${topen ? `${need} вопросов${pronTables(l).length ? ' и таблица' : ''}, без подсказок. Нужно ${pass}% — и откроется следующий урок` : 'Откроется после упражнений'}</span></div><button class="btn ${topen ? '' : 'alt'} sm" data-quiz="test" ${topen ? '' : 'data-locked="1"'}>${p?.passed ? 'Ещё раз' : 'Начать'}</button></div></div>
+     <p class="mut small" style="margin:.6em 0 0">Упражнения: 1 очко за верный ответ (до 30 в день на урок). Тест: 2 очка за ответ раз в день, +50 за первое прохождение.</p>`
+    : `<div class="row" style="gap:10px">${l.final ? '' : `<button class="btn alt" data-quiz="practice">Упражнения · ${Math.min(20, l.questions.length)} вопросов</button>`}
+    <button class="btn" data-quiz="test">${l.final ? 'Экзамен' : 'Тест'} · ${need} вопросов</button></div>
+    <p class="mut small" style="margin:.6em 0 0">${sarf ? `Экзамен — без подсказок, разбор ошибок в конце. Открывает следующий уровень при ${pass}% верных.` : `Тест открывает следующий урок при ${pass}% верных. Упражнения: 1 очко за верный ответ (до 30 в день на урок), тест: 2 очка за ответ раз в день, +50 за первое прохождение.`}</p>`}</div>`;
 }
 
 /* ===== тест и упражнения ===== */
@@ -574,6 +579,8 @@ async function startDaily() {
 }
 /* ===== сарф: карточки терминов, корень, таблица спряжения ===== */
 const isSarf = lv => lv >= 1 && lv <= 4;
+const PRACT = 70;   // сарф: тест открывается после упражнений с таким процентом
+const testOpen = (lv, n) => { if (!isSarf(lv) || isT()) return true; const p = pr(lv, n), l = D.content[lv]?.lessons.find(x => x.n === n); return !!(l?.final || p?.passed || (p?.practice_best || 0) >= PRACT) };
 const bare = s => s.replace(/[ً-ْٰـ]/g, '');
 const nrm = c => 'أإآؤئء'.includes(c) ? 'ء' : c;
 // вопрос «найдите корень» → нажать корневые буквы в самом слове (если все они есть в слове как написаны)
@@ -673,14 +680,14 @@ async function finish() {
   if (Q.kind === 'daily') return finishDaily();
   if (Q.kind === 'quick') return finishQuick();
   if (Q.kind === 'task') return finishTask();
-  const { kind, lv, n } = Q, total = Q.first, k = Q.ok, sc = Math.round(k / total * 100), pass = D.content[lv].pass_pct, log = Q.log;
+  const { kind, lv, n } = Q, total = Q.first, k = Q.ok, sc = Math.round(k / total * 100), pass = D.content[lv].pass_pct, log = Q.log, quiet = Q.quiet, rev = Q.rev, fin = !!D.content[lv].lessons.find(x => x.n === n)?.final;
   $('ov').innerHTML = '<div class="qz"><div class="loading">Сохраняем результат…</div></div>';
   let r = null;
-  if (!isT()) try { const tok = await Q.tok; if (!tok) throw new Error('Нет связи с сервером. Пройдите ещё раз'); r = await API.submit(tok, kind, lv, n, total, k, pass); await API.record(log).catch(() => {}); D.prog = await API.progress(D.me.id); D.me = await API.me(D.me.id); await refreshSrs(); D.board = await API.board(U.period) } catch (e) { fail(e) }
-  const passed = kind === 'test' && sc >= pass;
+  if (!isT()) try { const tok = await Q.tok; if (!tok) throw new Error('Нет связи с сервером. Пройдите ещё раз'); r = await API.submit(tok, kind, lv, n, total, k, pass, fin); await API.record(log).catch(() => {}); D.prog = await API.progress(D.me.id); D.me = await API.me(D.me.id); await refreshSrs(); D.board = await API.board(U.period) } catch (e) { fail(e) }
+  const passed = kind === 'test' && sc >= pass, gate = kind === 'practice' && isSarf(lv) && !isT();
   $('ov').innerHTML = `<div class="qz"><div class="res"><div class="mut" style="font-weight:700">${kind === 'test' ? (passed ? 'Тест пройден!' : 'Пока не хватает до ' + pass + '%') : sc >= 90 ? 'Отличная работа!' : sc >= 60 ? 'Хороший результат' : 'Стоит повторить'}</div>
    <div class="score">${sc}%</div><p>${k} из ${total} верно${r?.xp ? ` · <b>+${r.xp} очков</b>` : ''}</p>${r?.first_pass ? '<p><span class="tag ok">Следующий урок открыт</span></p>' : ''}
-   ${kind === 'test' && !passed ? '<p class="mut">Порешайте упражнения урока и попробуйте снова.</p>' : ''}<button class="btn" data-act="close">Готово</button></div>${Q.quiet ? revHtml(Q.rev) : ''}</div>`;
+   ${kind === 'test' && !passed ? '<p class="mut">Порешайте упражнения урока и попробуйте снова.</p>' : ''}${gate ? (sc >= PRACT ? (testOpen(lv, n) && !pr(lv, n)?.passed ? `<p><span class="tag ok">Тест открыт</span></p><button class="btn" data-act="totest" style="margin-bottom:10px">Перейти к тесту</button><br>` : '') : `<p class="mut">Чтобы открыть тест, нужно ${PRACT}% верных. Пройдите упражнения ещё раз.</p><button class="btn" data-act="again" style="margin-bottom:10px">Ещё раз</button><br>`) : ''}<button class="btn ${gate && (sc < PRACT || !pr(lv, n)?.passed) ? 'alt' : ''}" data-act="close">Готово</button></div>${quiet ? revHtml(rev) : ''}</div>`;
   Q = null;
 }
 
@@ -698,7 +705,8 @@ document.addEventListener('click', async e => {
     else if (d.open) { const [lv, n] = d.open.split(':').map(Number); await loadLevel(lv); U.course = LV(lv).c; U.level = lv; U.lesson = [lv, n]; render() }
     else if (d.course != null) { U.course = d.course || null; U.level = null; U.lesson = null; U.tab = 'lessons'; render() }
     else if (d.level != null) { U.level = +d.level || null; render() }
-    else if (d.quiz) startQuiz(d.quiz);
+    else if (d.quiz) { if (d.locked) toast(`Сначала пройдите упражнения этого урока на ${PRACT}%`); else startQuiz(d.quiz) }
+    else if (d.act === 'totest' || d.act === 'again') { $('ov').classList.remove('show'); render(); startQuiz(d.act === 'totest' ? 'test' : 'practice') }
     else if (d.daily) startDaily();
     else if (d.act === 'quick') startQuick();
     else if (d.act === 'goal') { U.goalEdit = !U.goalEdit; render() }
