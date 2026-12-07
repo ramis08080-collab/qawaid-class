@@ -22,7 +22,7 @@ const LEVELS = [
 const LV = n => LEVELS.find(L => L.n === n);
 const CR = id => COURSES.find(c => c.id === id);
 const lvName = n => { const L = LV(n); return L ? `${CR(L.c).title} · уровень ${L.num}` : 'Уровень ' + n };
-const VER = 16;
+const VER = 17;
 
 /* ===== утилиты ===== */
 const $ = id => document.getElementById(id);
@@ -45,7 +45,7 @@ applyLook();
 
 /* ===== данные ===== */
 const D = { user: null, me: null, group: null, prog: [], srs: { due: [], dueN: 0, total: 0 }, plan: null, dailyDone: false, tasks: [], inbox: [], sent: [], content: {}, idx: {}, groups: [], members: [], mprog: [], board: [] };
-const U = { tab: 'home', auth: 'login', authErr: '', course: null, level: null, lesson: null, grp: null, edit: null, period: 'week', plevel: 11 };
+const U = { tab: 'home', auth: 'login', authErr: '', recover: location.hash.includes('type=recovery'), course: null, level: null, lesson: null, grp: null, edit: null, period: 'week', plevel: 11 };
 
 /* ===== сервер: Supabase или демо ===== */
 const API = DEMO ? demoApi() : sbApi();
@@ -58,6 +58,9 @@ function sbApi() {
     async signUp(name, email, pass) { const d = ok(await sb.auth.signUp({ email, password: pass, options: { data: { full_name: name }, emailRedirectTo: location.origin + location.pathname } })); if (!d.session) throw new Error('Мы отправили письмо на ' + email + '. Откройте его, подтвердите почту и войдите.') },
     async signIn(email, pass) { ok(await sb.auth.signInWithPassword({ email, password: pass })) },
     async signOut() { await sb.auth.signOut() },
+    async resetPassword(email) { ok(await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname })) },
+    async setPassword(pass) { ok(await sb.auth.updateUser({ password: pass })) },
+    onRecovery(cb) { sb.auth.onAuthStateChange(ev => { if (ev === 'PASSWORD_RECOVERY') cb() }) },
     async me(uid) { return ok(await sb.from('profiles').select('*').eq('id', uid).single()) },
     async setName(n) { ok(await sb.rpc('set_my_name', { p_name: n })) },
     async myGroup(uid) { const m = ok(await sb.from('group_members').select('group_id,groups(*)').eq('student_id', uid).maybeSingle()); return m?.groups || null },
@@ -135,6 +138,9 @@ function demoApi() {
     },
     async signIn(email, pass) { const u = S.users.find(u => u.email === email && u.pass === pass); if (!u) throw new Error('Неверная почта или пароль'); S.cur = u.id; save() },
     async signOut() { S.cur = null; save() },
+    async resetPassword() { throw new Error('В пробном режиме восстановление пароля недоступно') },
+    async setPassword() { throw new Error('В пробном режиме недоступно') },
+    onRecovery() { },
     async me(id) { return pub(prof(id)) },
     async setName(n) { prof(uid()).full_name = n.trim(); save() },
     async myGroup(id) { const m = S.members.find(m => m.student_id === id); return m ? S.groups.find(g => g.id === m.group_id) : null },
@@ -283,6 +289,7 @@ const NAV = { st: [['home', 'Главная'], ['lessons', 'Уроки'], ['stat
 function nav() { $('nav').classList.toggle('many', isT()); $('nav').innerHTML = NAV[isT() ? 'te' : 'st'].map(([k, t]) => `<button data-tab="${k}" class="${U.tab === k ? 'on' : ''}">${t}</button>`).join('') }
 function render() {
   $('demo').hidden = !DEMO;
+  if (U.recover) { $('nav').innerHTML = ''; $('app').innerHTML = newPassView(); return }
   if (!D.user) { $('nav').innerHTML = ''; $('me').textContent = ''; $('logout').hidden = true; $('bell').hidden = true; $('app').innerHTML = authView(); return }
   if (!D.me) { $('app').innerHTML = '<div class="loading">Загрузка…</div>'; return }
   if ((D.me.full_name || '').trim().length < 2) { $('nav').innerHTML = ''; $('app').innerHTML = nameView(); return }
@@ -292,16 +299,21 @@ function render() {
   window.scrollTo(0, 0);
 }
 function authView() {
-  const reg = U.auth === 'reg';
-  return `<div class="auth"><div class="cover"><div class="ar big">النَّحْوُ وَالصَّرْفُ</div><p>Изучение арабского языка: нахв (синтаксис) и сарф (морфология)</p></div>
+  const reg = U.auth === 'reg', cover = `<div class="cover"><div class="ar big">النَّحْوُ وَالصَّرْفُ</div><p>Изучение арабского языка: нахв (синтаксис) и сарф (морфология)</p></div>`;
+  if (U.auth === 'forgot') return `<div class="auth">${cover}<form class="form card" id="f-forgot"><h3>Восстановление пароля</h3><p class="mut" style="margin:0">Укажите почту, с которой вы регистрировались. Мы пришлём ссылку для нового пароля.</p>
+   <div><label for="a-email">Почта</label><input type="email" id="a-email" required autocomplete="email"></div><div class="err">${esc(U.authErr)}</div><button class="btn" type="submit">Прислать ссылку</button></form>
+   <p style="text-align:center"><button class="chip" data-auth="login">← Ко входу</button></p></div>`;
+  return `<div class="auth">${cover}
   <div class="row" style="margin-bottom:12px"><button class="chip ${reg ? '' : 'on'}" data-auth="login">Вход</button><button class="chip ${reg ? 'on' : ''}" data-auth="reg">Регистрация</button></div>
   <form class="form card" id="f-auth">
    ${reg ? '<div><label for="a-name">Имя и фамилия</label><input type="text" id="a-name" required autocomplete="name"></div>' : ''}
    <div><label for="a-email">Почта</label><input type="email" id="a-email" required autocomplete="email"></div>
    <div><label for="a-pass">Пароль${reg ? ' (не меньше 6 символов)' : ''}</label><input type="password" id="a-pass" minlength="6" required autocomplete="${reg ? 'new-password' : 'current-password'}"></div>
    <div class="err">${esc(U.authErr)}</div><button class="btn" type="submit">${reg ? 'Зарегистрироваться' : 'Войти'}</button></form>
-   ${DEMO ? '<p class="mut small" style="text-align:center">Демо: первый зарегистрированный становится учителем.</p>' : ''}</div>`;
+   ${reg ? '' : '<p style="text-align:center"><button class="chip" data-auth="forgot">Забыли пароль?</button></p>'}
+   ${DEMO ? '<p class="mut small" style="text-align:center">Пробный режим: первый зарегистрированный становится учителем.</p>' : ''}</div>`;
 }
+const newPassView = () => `<div class="auth"><form class="form card" id="f-newpass"><h3>Новый пароль</h3><div><label for="np">Пароль (не меньше 6 символов)</label><input type="password" id="np" minlength="6" required autocomplete="new-password"></div><div class="err">${esc(U.authErr)}</div><button class="btn">Сохранить пароль</button></form></div>`;
 const nameView = () => `<div class="auth"><form class="form card" id="f-name"><h3>Как вас зовут?</h3><div><label for="nm">Имя и фамилия</label><input type="text" id="nm" required></div><button class="btn">Сохранить</button></form></div>`;
 const joinView = () => `<div class="auth"><div class="cover"><div class="ar big">أَهْلًا وَسَهْلًا</div><p>Чтобы начать, вступите в группу по коду от учителя</p></div><form class="form card" id="f-join"><div><label for="jc">Код группы</label><input type="text" id="jc" required autocomplete="off" style="text-transform:uppercase;letter-spacing:.1em"></div><button class="btn">Вступить</button></form></div>`;
 
@@ -552,6 +564,8 @@ document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target;
   try {
     if (f.id === 'f-auth') { const em = $('a-email').value.trim(), pw = $('a-pass').value; if (U.auth === 'reg') await API.signUp($('a-name').value.trim(), em, pw); else await API.signIn(em, pw); U.authErr = ''; await boot() }
+    if (f.id === 'f-forgot') { const em = $('a-email').value.trim(); await API.resetPassword(em); U.auth = 'login'; U.authErr = 'Письмо отправлено на ' + em + '. Откройте ссылку из письма.'; render() }
+    if (f.id === 'f-newpass') { await API.setPassword($('np').value); U.recover = false; U.authErr = ''; history.replaceState(null, '', location.pathname + location.search); toast('Пароль изменён'); await boot() }
     if (f.id === 'f-name') { await API.setName($('nm').value); await boot(); if (U.tab === 'settings') toast('Имя сохранено') }
     if (f.id === 'f-join') { await API.join($('jc').value); toast('Вы в группе!'); await boot() }
     if (f.id === 'f-rename') { await API.setStudentName(U.edit.id, $('rn').value); U.edit = null; await loadMembers(); toast('Имя изменено'); render() }
@@ -567,6 +581,7 @@ document.addEventListener('submit', async e => {
     }
     if (f.id === 'f-msg') { const [kind, target] = $('mk').value.split(':'); await API.sendMessage(kind, target, $('mt').value, $('mb').value); D.sent = await API.sent(); toast('Отправлено'); render() }
     if (f.id === 'f-grp') { const g = await API.createGroup($('gn').value.trim(), D.me.id, $('gg').value); D.groups.push(g); U.grp = g.id; await loadMembers(); render() }
-  } catch (x) { U.authErr = x.message === 'Invalid login credentials' ? 'Неверная почта или пароль' : x.message; if (f.id === 'f-auth') render(); else fail(x) }
+  } catch (x) { U.authErr = ({ 'Invalid login credentials': 'Неверная почта или пароль', 'Email not confirmed': 'Почта не подтверждена. Откройте ссылку из письма, которое мы прислали при регистрации.', 'User already registered': 'Эта почта уже зарегистрирована. Войдите или восстановите пароль.', 'New password should be different from the old password.': 'Новый пароль должен отличаться от старого.' })[x.message] || (/rate limit|security purposes/i.test(x.message) ? 'Слишком много попыток. Подождите минуту и повторите.' : x.message); if (['f-auth', 'f-forgot', 'f-newpass'].includes(f.id)) render(); else fail(x) }
 });
+API.onRecovery(() => { U.recover = true; render() });
 boot();
