@@ -3,7 +3,7 @@ alter table public.profiles add column daily_goal int not null default 15 check 
 
 create table public.question_progress (
   student_id uuid not null references public.profiles on delete cascade,
-  qid text not null,                       -- id вопроса из content/level*.json, например 3.8.12
+  qid text not null,                       -- id вопроса из content/*.json, например 3.8.12 или n1.b3.2.5
   stage int not null default 1,
   interval_days int not null default 1,
   due date not null,

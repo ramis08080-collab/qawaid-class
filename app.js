@@ -2,8 +2,9 @@
    Движок: как у «Класса арабского» (группы с кодом, очки, рейтинг, панель учителя).
    Содержание уроков — content/*.json (указатель — content/index.json). Если адрес Supabase не задан, работает демо-режим (данные в браузере). */
 'use strict';
-const CFG = { url: '', key: '' };   // ← заполнить после создания проекта Supabase
-const DEMO = !CFG.url;
+// Адрес проекта Supabase и его публичный (publishable) ключ. Ключ не секретный: доступ к данным ограничен правилами RLS в базе.
+const CFG = { url: 'https://upfurxwckioqcsqsqpjn.supabase.co', key: 'sb_publishable_G5Cq3aNFfcRiofdgsuo6yw_kc4iHM8_' };
+const DEMO = !CFG.url || new URLSearchParams(location.search).has('demo');   // ?demo — пробный режим: данные только в браузере
 /* Коды уровней: сарф — 1–4, нахв — 11–13 (10 + номер). Этот код хранится в прогрессе и заданиях. */
 const COURSES = [
   { id: 'nahw', title: 'Нахв', sub: 'синтаксис', ar: 'النَّحْوُ' },
@@ -21,7 +22,7 @@ const LEVELS = [
 const LV = n => LEVELS.find(L => L.n === n);
 const CR = id => COURSES.find(c => c.id === id);
 const lvName = n => { const L = LV(n); return L ? `${CR(L.c).title} · уровень ${L.num}` : 'Уровень ' + n };
-const VER = 15;
+const VER = 16;
 
 /* ===== утилиты ===== */
 const $ = id => document.getElementById(id);
@@ -43,7 +44,7 @@ function applyLook() { const r = document.documentElement; if (LOOK.theme) r.dat
 applyLook();
 
 /* ===== данные ===== */
-const D = { user: null, me: null, group: null, prog: [], srs: [], dailyDone: false, tasks: [], inbox: [], sent: [], content: {}, idx: {}, groups: [], members: [], mprog: [], board: [] };
+const D = { user: null, me: null, group: null, prog: [], srs: { due: [], dueN: 0, total: 0 }, plan: null, dailyDone: false, tasks: [], inbox: [], sent: [], content: {}, idx: {}, groups: [], members: [], mprog: [], board: [] };
 const U = { tab: 'home', auth: 'login', authErr: '', course: null, level: null, lesson: null, grp: null, edit: null, period: 'week', plevel: 11 };
 
 /* ===== сервер: Supabase или демо ===== */
@@ -51,9 +52,10 @@ const API = DEMO ? demoApi() : sbApi();
 function sbApi() {
   const sb = supabase.createClient(CFG.url, CFG.key);
   const ok = r => { if (r.error) throw r.error; return r.data };
+  const all = async mk => { let out = []; for (let i = 0; i < 20; i++) { const page = ok(await mk().range(i * 1000, i * 1000 + 999)); out = out.concat(page); if (page.length < 1000) break } return out };   // ответ сервера ограничен 1000 строк
   return {
     async session() { const { data } = await sb.auth.getSession(); return data.session?.user || null },
-    async signUp(name, email, pass) { ok(await sb.auth.signUp({ email, password: pass, options: { data: { full_name: name } } })) },
+    async signUp(name, email, pass) { const d = ok(await sb.auth.signUp({ email, password: pass, options: { data: { full_name: name }, emailRedirectTo: location.origin + location.pathname } })); if (!d.session) throw new Error('Мы отправили письмо на ' + email + '. Откройте его, подтвердите почту и войдите.') },
     async signIn(email, pass) { ok(await sb.auth.signInWithPassword({ email, password: pass })) },
     async signOut() { await sb.auth.signOut() },
     async me(uid) { return ok(await sb.from('profiles').select('*').eq('id', uid).single()) },
@@ -69,12 +71,19 @@ function sbApi() {
     async members(g) {
       const m = ok(await sb.from('group_members').select('student_id,joined_at,profiles(id,full_name,xp,streak,last_active)').eq('group_id', g));
       const ids = m.map(x => x.student_id);
-      const p = ids.length ? ok(await sb.from('lesson_progress').select('*').in('student_id', ids)) : [];
+      const p = ids.length ? await all(() => sb.from('lesson_progress').select('*').in('student_id', ids).order('student_id').order('level').order('lesson')) : [];
       const dl = ids.length ? ok(await sb.from('daily_log').select('student_id').in('student_id', ids).eq('day', today())) : [];
       return { members: m.map(x => ({ ...x.profiles, joined_at: x.joined_at, daily_today: dl.some(y => y.student_id === x.student_id) })), prog: p };
     },
     async removeMember(g, sid) { ok(await sb.from('group_members').delete().eq('group_id', g).eq('student_id', sid)) },
-    async srs(uid) { return ok(await sb.from('question_progress').select('qid,stage,interval_days,due,lapses').eq('student_id', uid)).map(r => ({ qid: r.qid, stage: r.stage, ivl: r.interval_days, due: r.due, lapses: r.lapses })) },
+    // повторение: с сервера берутся только вопросы, у которых подошёл срок, и счётчики — не весь список
+    async srs(uid) {
+      const d = today(), q = () => sb.from('question_progress');
+      const due = ok(await q().select('qid,lapses,due').eq('student_id', uid).lte('due', d).order('lapses', { ascending: false }).order('due').limit(100));
+      const c1 = await q().select('qid', { count: 'exact', head: true }).eq('student_id', uid).lte('due', d), c2 = await q().select('qid', { count: 'exact', head: true }).eq('student_id', uid);
+      return { due, dueN: c1.count || 0, total: c2.count || 0 };
+    },
+    async seen(uid, ids) { return ok(await sb.from('question_progress').select('qid').eq('student_id', uid).in('qid', ids)).map(r => r.qid) },
     async dailyDone(uid) { return ok(await sb.from('daily_log').select('day').eq('student_id', uid).eq('day', today())).length > 0 },
     async record(items) { ok(await sb.rpc('record_answers', { p_items: items })) },
     async setGoal(g) { ok(await sb.rpc('set_daily_goal', { p_goal: g })) },
@@ -163,7 +172,8 @@ function demoApi() {
     async createGroup(name, id, gender) { const g = { id: rid(), name, gender: gender || null, teacher_id: id, invite_code: rid().slice(0, 6).toUpperCase(), level: 1, created_at: new Date().toISOString() }; S.groups.push(g); save(); return g },
     async members(g) { const m = S.members.filter(x => x.group_id === g); return { members: m.map(x => ({ ...pub(prof(x.student_id)), joined_at: x.joined_at, daily_today: S.daily.some(y => y.student_id === x.student_id && y.day === today()) })), prog: S.prog.filter(p => m.some(x => x.student_id === p.student_id)) } },
     async removeMember(g, sid) { S.members = S.members.filter(m => !(m.group_id === g && m.student_id === sid)); save() },
-    async srs(id) { return S.srs.filter(r => r.student_id === id) },
+    async srs(id) { const d = today(), a = S.srs.filter(r => r.student_id === id), due = a.filter(r => r.due <= d).sort((x, y) => y.lapses - x.lapses || (x.due < y.due ? -1 : 1)); return { due: due.slice(0, 100), dueN: due.length, total: a.length } },
+    async seen(id, ids) { return S.srs.filter(r => r.student_id === id && ids.includes(r.qid)).map(r => r.qid) },
     async dailyDone(id) { return S.daily.some(x => x.student_id === id && x.day === today()) },
     async record(items) { record(uid(), items); save() },
     async setGoal(g) { if (!GOALS.includes(g)) throw new Error('Недопустимые данные'); prof(uid()).daily_goal = g; save() },
@@ -226,7 +236,7 @@ async function boot() {
     D.me = await API.me(D.user.id);
     if (!D.idx[1]) D.idx = await (await fetch('content/index.json?v=' + VER)).json();
     if (isT()) { D.groups = await API.groups(D.me.id); if (!U.grp && D.groups[0]) U.grp = D.groups[0].id; if (U.grp) { await loadMembers(); D.tasks = await API.tasks(U.grp) } D.sent = await API.sent(); if (!['groups', 'progress', 'rating', 'lessons', 'tasks', 'messages', 'settings'].includes(U.tab)) U.tab = 'groups' }
-    else { D.group = await API.myGroup(D.me.id); D.prog = await API.progress(D.me.id); await Promise.all([...new Set(D.prog.map(p => p.level))].map(loadLevel)); D.srs = await API.srs(D.me.id); D.dailyDone = await API.dailyDone(D.me.id); D.tasks = await API.myTasks(D.me.id); D.inbox = await API.inbox(D.me.id); if (D.group) D.board = await API.board(U.period) }
+    else { D.group = await API.myGroup(D.me.id); D.prog = await API.progress(D.me.id); await Promise.all([...new Set(D.prog.map(p => p.level))].map(loadLevel)); await refreshSrs(); D.dailyDone = await API.dailyDone(D.me.id); D.tasks = await API.myTasks(D.me.id); D.inbox = await API.inbox(D.me.id); if (D.group) D.board = await API.board(U.period) }
     $('me').textContent = D.me.full_name + (isT() ? ' · учитель' : ''); $('logout').hidden = false; bell();
     render();
   } catch (e) { fail(e); $('app').innerHTML = '<div class="loading">Не удалось загрузить данные. Обновите страницу.</div>' }
@@ -246,14 +256,18 @@ const lastCourse = () => { const p = D.prog.slice().sort((a, b) => (a.updated_at
 
 /* ===== повторение дня ===== */
 function qIndex() { if (!QIDX) { QIDX = new Map(); for (const L of LEVELS) for (const l of (D.content[L.n]?.lessons || [])) for (const q of l.questions) QIDX.set(q.id, q) } return QIDX }
-function dailyPlan() {
-  const goal = D.me.daily_goal || 15, d = today(), idx = qIndex();
-  const due = D.srs.filter(r => r.due <= d && idx.has(r.qid)).sort((a, b) => b.lapses - a.lapses || (a.due < b.due ? -1 : 1));
-  const seen = new Set(D.srs.map(r => r.qid)); let fresh = [];
-  for (const p of D.prog) if (p.passed || p.practiced) { const l = D.content[p.level]?.lessons.find(x => x.n === p.lesson); if (l && !l.review) fresh = fresh.concat(l.questions.filter(q => !seen.has(q.id))) }
-  const list = due.slice(0, goal).map(r => idx.get(r.qid)).concat(shuf(fresh)).slice(0, goal);
-  return { goal, due: due.length, list };
+async function refreshSrs() {
+  D.srs = await API.srs(D.me.id);
+  const goal = D.me.daily_goal || 15, idx = qIndex();
+  let list = D.srs.due.filter(r => idx.has(r.qid)).slice(0, goal).map(r => idx.get(r.qid));
+  if (list.length < goal) {
+    let cand = []; for (const p of D.prog) if (p.passed || p.practiced) { const l = D.content[p.level]?.lessons.find(x => x.n === p.lesson); if (l && !l.review) cand = cand.concat(l.questions) }
+    cand = shuf(cand).slice(0, 120); const seen = new Set(cand.length ? await API.seen(D.me.id, cand.map(q => q.id)) : []);
+    list = list.concat(cand.filter(q => !seen.has(q.id))).slice(0, goal);
+  }
+  D.plan = { goal, due: D.srs.dueN, list };
 }
+const dailyPlan = () => D.plan || { goal: D.me.daily_goal || 15, due: 0, list: [] };
 function dailyCard() {
   const pl = dailyPlan(), g = pl.goal;
   const goals = GOALS.map(x => `<button class="chip ${x === g ? 'on' : ''}" data-goal="${x}">${x}</button>`).join('');
@@ -321,7 +335,7 @@ const V = {
   stats() {
     const tabs = ['day', 'week', 'all'].map(p => `<button class="chip ${U.period === p ? 'on' : ''}" data-period="${p}">${{ day: 'Сегодня', week: 'Неделя', all: 'Всё время' }[p]}</button>`).join('');
     const rows = c => LEVELS.filter(L => L.c === c.id).map(L => { const tot = lastN(L.n), done = lvDone(L.n); return `<div class="item"><div class="grow"><b>Уровень ${L.num}.</b> ${esc(L.title)}<span class="prog" style="display:block;margin-top:6px"><i style="width:${tot ? done / tot * 100 : 0}%"></i></span></div><b>${done}/${tot}</b></div>` }).join('');
-    return `<h2>Прогресс</h2><div class="card"><div class="stat dark"><div><b>${D.me.xp}</b>очков</div><div><b>${Math.floor(D.me.xp / 200) + 1}</b>ранг</div><div><b>${D.me.streak || 0}</b>дней подряд</div><div><b>${D.srs.length}</b>вопросов в повторении</div></div></div>
+    return `<h2>Прогресс</h2><div class="card"><div class="stat dark"><div><b>${D.me.xp}</b>очков</div><div><b>${Math.floor(D.me.xp / 200) + 1}</b>ранг</div><div><b>${D.me.streak || 0}</b>дней подряд</div><div><b>${D.srs.total}</b>вопросов в повторении</div></div></div>
      ${COURSES.map(c => `<h3 style="margin-top:20px">${c.title} (${c.sub})</h3><div class="list">${rows(c)}</div>`).join('')}
      <h3 style="margin-top:20px">Рейтинг группы</h3><div class="row" style="margin:10px 0">${tabs}</div><div class="card">${boardList(D.board.slice().sort((a, b) => b.xp - a.xp))}</div>`;
   },
@@ -456,7 +470,7 @@ async function startTask(id) {
 async function finishTask() {
   const t = Q.task, k = Q.ok, log = Q.log; clearInterval(TM);
   $('ov').innerHTML = '<div class="qz"><div class="loading">Сохраняем результат…</div></div>'; let r = null;
-  try { r = await API.taskSubmit(t.id, Q.first, k); await API.record(log).catch(() => {}); D.tasks = await API.myTasks(D.me.id); D.srs = await API.srs(D.me.id); D.me = await API.me(D.me.id); D.board = await API.board(U.period) } catch (e) { fail(e) }
+  try { r = await API.taskSubmit(t.id, Q.first, k); await API.record(log).catch(() => {}); D.tasks = await API.myTasks(D.me.id); await refreshSrs(); D.me = await API.me(D.me.id); D.board = await API.board(U.period) } catch (e) { fail(e) }
   const ok = r ? r.ok : k;
   $('ov').innerHTML = `<div class="qz"><div class="res"><div class="mut" style="font-weight:700">${t.kind === 'exam' ? 'Экзамен сдан' : 'Задание сдано'}</div><div class="score">${Math.round(ok / t.n * 100)}%</div><p>${ok} из ${t.n} верно${r?.xp ? ` · <b>+${r.xp} очков</b>` : ''}</p><p class="mut">Учитель увидит результат.</p><button class="btn" data-act="close">Готово</button></div></div>`;
   Q = null;
@@ -484,7 +498,7 @@ function answer(i) {
 async function finishDaily() {
   const total = Q.first, k = Q.ok, sc = Math.round(k / total * 100), log = Q.log;
   $('ov').innerHTML = '<div class="qz"><div class="loading">Сохраняем результат…</div></div>'; let r = null;
-  try { const tok = await Q.tok; if (!tok) throw new Error('Нет связи с сервером. Пройдите ещё раз'); r = await API.daily(tok, log); D.srs = await API.srs(D.me.id); D.dailyDone = await API.dailyDone(D.me.id); D.me = await API.me(D.me.id); D.board = await API.board(U.period) } catch (e) { fail(e) }
+  try { const tok = await Q.tok; if (!tok) throw new Error('Нет связи с сервером. Пройдите ещё раз'); r = await API.daily(tok, log); await refreshSrs(); D.dailyDone = await API.dailyDone(D.me.id); D.me = await API.me(D.me.id); D.board = await API.board(U.period) } catch (e) { fail(e) }
   $('ov').innerHTML = `<div class="qz"><div class="res"><div class="mut" style="font-weight:700">${r?.first ? 'Норма дня выполнена!' : 'Повторение завершено'}</div><div class="score">${sc}%</div><p>${k} из ${total} верно${r?.xp ? ` · <b>+${r.xp} очков</b>` : ''}</p><p class="mut">Ошибки вернутся завтра, верные ответы — через несколько дней.</p><button class="btn" data-act="close">Готово</button></div></div>`;
   Q = null;
 }
@@ -494,7 +508,7 @@ async function finish() {
   const { kind, lv, n } = Q, total = Q.first, k = Q.ok, sc = Math.round(k / total * 100), pass = D.content[lv].pass_pct, log = Q.log;
   $('ov').innerHTML = '<div class="qz"><div class="loading">Сохраняем результат…</div></div>';
   let r = null;
-  if (!isT()) try { const tok = await Q.tok; if (!tok) throw new Error('Нет связи с сервером. Пройдите ещё раз'); r = await API.submit(tok, kind, lv, n, total, k, pass); await API.record(log).catch(() => {}); D.srs = await API.srs(D.me.id); D.prog = await API.progress(D.me.id); D.me = await API.me(D.me.id); D.board = await API.board(U.period) } catch (e) { fail(e) }
+  if (!isT()) try { const tok = await Q.tok; if (!tok) throw new Error('Нет связи с сервером. Пройдите ещё раз'); r = await API.submit(tok, kind, lv, n, total, k, pass); await API.record(log).catch(() => {}); D.prog = await API.progress(D.me.id); D.me = await API.me(D.me.id); await refreshSrs(); D.board = await API.board(U.period) } catch (e) { fail(e) }
   const passed = kind === 'test' && sc >= pass;
   $('ov').innerHTML = `<div class="qz"><div class="res"><div class="mut" style="font-weight:700">${kind === 'test' ? (passed ? 'Тест пройден!' : 'Пока не хватает до ' + pass + '%') : sc >= 90 ? 'Отличная работа!' : sc >= 60 ? 'Хороший результат' : 'Стоит повторить'}</div>
    <div class="score">${sc}%</div><p>${k} из ${total} верно${r?.xp ? ` · <b>+${r.xp} очков</b>` : ''}</p>${r?.first_pass ? '<p><span class="tag ok">Следующий урок открыт</span></p>' : ''}
@@ -521,7 +535,7 @@ document.addEventListener('click', async e => {
     else if (d.move) { await API.moveStudent(U.edit.id, d.move); U.edit = null; await loadMembers(); toast('Ученик переведён'); render() }
     else if (d.deltask) { if (b.dataset.sure) { await API.deleteTask(d.deltask); D.tasks = await API.tasks(U.grp); render() } else { b.dataset.sure = 1; b.textContent = 'Точно удалить?' } }
     else if (d.delmsg) { if (b.dataset.sure) { await API.deleteMessage(d.delmsg); D.sent = await API.sent(); render() } else { b.dataset.sure = 1; b.textContent = 'Точно удалить?' } }
-    else if (d.goal) { await API.setGoal(+d.goal); D.me = await API.me(D.me.id); render() }
+    else if (d.goal) { await API.setGoal(+d.goal); D.me = await API.me(D.me.id); await refreshSrs(); render() }
     else if (d.o != null && Q && Q.ans == null) answer(+d.o);
     else if (d.period) { U.period = d.period; D.board = await API.board(U.period, isT() ? U.grp : null); render() }
     else if (d.plevel) { U.plevel = +d.plevel; render() }
@@ -531,7 +545,7 @@ document.addEventListener('click', async e => {
     else if (d.act === 'next') { if (Q.at + 1 < Q.list.length) { Q.at++; Q.ans = null; Q.pick = null; drawQ() } else finish() }
     else if (d.act === 'close' && Q?.kind === 'task') { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = '✓'; toast('Попытка одна. Нажмите ещё раз — результат будет засчитан как есть'); return } await finish() }
     else if (d.act === 'close') { if (Q && Q.at > 0 && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = '✓'; b.title = 'Нажмите ещё раз: результат не сохранится'; toast('Нажмите ещё раз, чтобы прервать — результат не сохранится'); return } Q = null; $('ov').classList.remove('show'); $('ov').innerHTML = ''; render() }
-    else if (b.id === 'logout' || b.id === 'logout2') { await API.signOut(); Object.assign(D, { user: null, me: null, group: null, prog: [], srs: [], tasks: [], inbox: [], sent: [], members: [], groups: [] }); U.grp = null; U.edit = null; U.tab = 'home'; U.auth = 'login'; U.lesson = null; U.course = null; U.level = null; render() }
+    else if (b.id === 'logout' || b.id === 'logout2') { await API.signOut(); Object.assign(D, { user: null, me: null, group: null, prog: [], srs: { due: [], dueN: 0, total: 0 }, plan: null, tasks: [], inbox: [], sent: [], members: [], groups: [] }); U.grp = null; U.edit = null; U.tab = 'home'; U.auth = 'login'; U.lesson = null; U.course = null; U.level = null; render() }
   } catch (x) { fail(x) }
 });
 document.addEventListener('submit', async e => {
