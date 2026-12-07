@@ -25,8 +25,8 @@ const fail = e => { console.error(e); toast(e?.message || 'Ошибка. Поп�
 const plural = (n, a, b, c) => { const m = n % 10, h = n % 100; return n + ' ' + (m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 10 || h >= 20) ? b : c) };
 
 /* ===== данные ===== */
-const D = { user: null, me: null, group: null, prog: [], srs: [], dailyDone: false, content: {}, groups: [], members: [], mprog: [], board: [] };
-const U = { tab: 'home', auth: 'login', authErr: '', level: 1, lesson: null, grp: null, period: 'week', plevel: 1 };
+const D = { user: null, me: null, group: null, prog: [], srs: [], dailyDone: false, tasks: [], inbox: [], sent: [], content: {}, groups: [], members: [], mprog: [], board: [] };
+const U = { tab: 'home', auth: 'login', authErr: '', level: 1, lesson: null, grp: null, edit: null, period: 'week', plevel: 1 };
 
 /* ===== сервер: Supabase или демо ===== */
 const API = DEMO ? demoApi() : sbApi();
@@ -47,7 +47,7 @@ function sbApi() {
     async submit(tok, kind, level, lesson, n, k, pass) { return ok(await sb.rpc('lesson_submit', { p_token: tok, p_kind: kind, p_level: level, p_lesson: lesson, p_n: n, p_ok: k, p_pass_pct: pass })) },
     async board(period, g) { return ok(await sb.rpc('group_board', { p_period: period, p_group: g || null })) },
     async groups(uid) { return ok(await sb.from('groups').select('*').eq('teacher_id', uid).is('archived_at', null).order('created_at')) },
-    async createGroup(name, uid) { return ok(await sb.from('groups').insert({ name, teacher_id: uid }).select().single()) },
+    async createGroup(name, uid, gender) { return ok(await sb.from('groups').insert({ name, teacher_id: uid, gender: gender || null }).select().single()) },
     async members(g) {
       const m = ok(await sb.from('group_members').select('student_id,joined_at,profiles(id,full_name,xp,streak,last_active)').eq('group_id', g));
       const ids = m.map(x => x.student_id);
@@ -61,13 +61,26 @@ function sbApi() {
     async record(items) { ok(await sb.rpc('record_answers', { p_items: items })) },
     async setGoal(g) { ok(await sb.rpc('set_daily_goal', { p_goal: g })) },
     async daily(tok, items) { return ok(await sb.rpc('daily_submit', { p_token: tok, p_items: items })) },
+    async setStudentName(sid, n) { ok(await sb.rpc('teacher_set_name', { p_student: sid, p_name: n })) },
+    async moveStudent(sid, g) { ok(await sb.rpc('move_student', { p_student: sid, p_group: g })) },
+    async tasks(g) { const t = ok(await sb.from('tasks').select('*, task_attempts(student_id,ok,n,finished_at,late)').eq('group_id', g).order('created_at', { ascending: false })); return t.map(x => ({ ...x, attempts: x.task_attempts || [] })) },
+    async myTasks(uid) { const t = ok(await sb.from('tasks').select('*, task_attempts(student_id,ok,n,finished_at,late)').order('due')); return t.map(x => ({ ...x, mine: (x.task_attempts || []).find(a => a.student_id === uid) || null })) },
+    async createTask(t) { ok(await sb.from('tasks').insert(t)) },
+    async deleteTask(id) { ok(await sb.from('tasks').delete().eq('id', id)) },
+    async taskStart(id) { return ok(await sb.rpc('task_start', { p_task: id })) },
+    async taskSubmit(id, n, k) { return ok(await sb.rpc('task_submit', { p_task: id, p_n: n, p_ok: k })) },
+    async sendMessage(kind, target, title, body) { ok(await sb.rpc('send_message', { p_kind: kind, p_target: target, p_title: title, p_body: body })) },
+    async sent() { const m = ok(await sb.from('messages').select('*, message_recipients(read_at)').order('created_at', { ascending: false })); return m.map(x => ({ ...x, total: x.message_recipients.length, read: x.message_recipients.filter(r => r.read_at).length })) },
+    async deleteMessage(id) { ok(await sb.from('messages').delete().eq('id', id)) },
+    async inbox(uid) { const r = ok(await sb.from('message_recipients').select('read_at, messages(id,title,body,created_at)').eq('student_id', uid)); return r.map(x => ({ ...x.messages, read: !!x.read_at })).sort((a, b) => a.created_at < b.created_at ? 1 : -1) },
+    async markRead() { ok(await sb.rpc('mark_messages_read')) },
   };
 }
 function demoApi() {
   const K = 'sarf_demo';
   const load = () => { try { return JSON.parse(localStorage.getItem(K)) || null } catch (e) { return null } };
   let S = load() || { users: [], groups: [], members: [], prog: [], xp: [], sessions: [], cur: null };
-  S.srs = S.srs || []; S.daily = S.daily || [];
+  S.srs = S.srs || []; S.daily = S.daily || []; S.tasks = S.tasks || []; S.att = S.att || []; S.msgs = S.msgs || []; S.rcpt = S.rcpt || [];
   const save = () => localStorage.setItem(K, JSON.stringify(S));
   const uid = () => { if (!S.cur) throw new Error('Нужно войти'); return S.cur };
   const prof = id => S.users.find(u => u.id === id);
@@ -129,7 +142,7 @@ function demoApi() {
         return { id: p.id, full_name: p.full_name, xp, passed: S.prog.filter(r => r.student_id === p.id && r.passed).length } });
     },
     async groups(id) { return S.groups.filter(g => g.teacher_id === id) },
-    async createGroup(name, id) { const g = { id: rid(), name, teacher_id: id, invite_code: rid().slice(0, 6).toUpperCase(), level: 1, created_at: new Date().toISOString() }; S.groups.push(g); save(); return g },
+    async createGroup(name, id, gender) { const g = { id: rid(), name, gender: gender || null, teacher_id: id, invite_code: rid().slice(0, 6).toUpperCase(), level: 1, created_at: new Date().toISOString() }; S.groups.push(g); save(); return g },
     async members(g) { const m = S.members.filter(x => x.group_id === g); return { members: m.map(x => ({ ...pub(prof(x.student_id)), joined_at: x.joined_at, daily_today: S.daily.some(y => y.student_id === x.student_id && y.day === today()) })), prog: S.prog.filter(p => m.some(x => x.student_id === p.student_id)) } },
     async removeMember(g, sid) { S.members = S.members.filter(m => !(m.group_id === g && m.student_id === sid)); save() },
     async srs(id) { return S.srs.filter(r => r.student_id === id) },
@@ -144,6 +157,39 @@ function demoApi() {
       if (!S.daily.some(x => x.student_id === u && x.day === d)) { S.daily.push({ student_id: u, day: d, goal: prof(u).daily_goal || 15, n: items.length, ok: items.filter(i => i.ok).length }); first = true; got = 50; grant(u, 'norm', d, 50) }
       save(); return { xp: got, first };
     },
+    async setStudentName(sid, n) { if (n.trim().length < 2) throw new Error('Введите имя и фамилию'); prof(sid).full_name = n.trim(); save() },
+    async moveStudent(sid, g) { const m = S.members.find(x => x.student_id === sid); if (m) { m.group_id = g; m.joined_at = new Date().toISOString() } save() },
+    async tasks(g) { return S.tasks.filter(t => t.group_id === g).map(t => ({ ...t, attempts: S.att.filter(a => a.task_id === t.id) })).reverse() },
+    async myTasks(id) { const g = S.members.find(m => m.student_id === id)?.group_id; return S.tasks.filter(t => t.group_id === g).map(t => ({ ...t, mine: S.att.find(a => a.task_id === t.id && a.student_id === id) || null })).sort((a, b) => a.due < b.due ? -1 : 1) },
+    async createTask(t) { if (t.lesson_from > t.lesson_to || t.open_from > t.due) throw new Error('Проверьте уроки и даты'); S.tasks.push({ ...t, id: rid(), created_at: new Date().toISOString() }); save() },
+    async deleteTask(id) { S.tasks = S.tasks.filter(t => t.id !== id); S.att = S.att.filter(a => a.task_id !== id); save() },
+    async taskStart(id) {
+      const u = uid(), t = S.tasks.find(x => x.id === id), d = today(); if (!t) throw new Error('Задание не найдено');
+      if (d < t.open_from) throw new Error('Задание ещё не открыто'); if (t.kind === 'exam' && d > t.due) throw new Error('Срок экзамена прошёл');
+      if (S.att.some(a => a.task_id === id && a.student_id === u)) throw new Error('Попытка уже использована');
+      const a = { task_id: id, student_id: u, started_at: new Date().toISOString(), finished_at: null, n: null, ok: null, late: d > t.due }; S.att.push(a); save(); return a.started_at;
+    },
+    async taskSubmit(id, n, k) {
+      const u = uid(), t = S.tasks.find(x => x.id === id), a = S.att.find(x => x.task_id === id && x.student_id === u);
+      if (!t || !a) throw new Error('Задание не найдено'); if (a.finished_at) throw new Error('Попытка уже использована');
+      const secs = (Date.now() - new Date(a.started_at)) / 1000; if (n > 0 && secs < n * 1.5) k = 0;
+      if (t.kind === 'exam' && secs > t.minutes * 60 + 60) throw new Error('Время экзамена вышло');
+      a.finished_at = new Date().toISOString(); a.n = t.n; a.ok = k; let got = 0;
+      if (t.kind === 'hw') { got = k * 3 + (k === t.n ? 20 : 0); grant(u, 'hw', id, got) }
+      save(); return { xp: got, ok: k, n: t.n };
+    },
+    async sendMessage(kind, target, title, body) {
+      const u = uid(); if (!title.trim() || !body.trim()) throw new Error('Проверьте заголовок и текст');
+      const gs = S.groups.filter(g => g.teacher_id === u), to = S.members.filter(m => { const g = gs.find(x => x.id === m.group_id); return g && (kind === 'all' || (kind === 'class' && g.gender === target) || (kind === 'group' && g.id === target) || (kind === 'student' && m.student_id === target)) });
+      if (!to.length) throw new Error('Нет получателей');
+      const label = kind === 'all' ? 'Всем ученикам' : kind === 'class' ? (target === 'm' ? 'Мужской класс' : 'Женский класс') : kind === 'group' ? 'Группа: ' + gs.find(g => g.id === target)?.name : prof(target)?.full_name;
+      const m = { id: rid(), teacher_id: u, title: title.trim().slice(0, 120), body: body.trim().slice(0, 4000), target: label, created_at: new Date().toISOString() };
+      S.msgs.push(m); to.forEach(x => S.rcpt.push({ message_id: m.id, student_id: x.student_id, read_at: null })); save();
+    },
+    async sent() { return S.msgs.filter(m => m.teacher_id === uid()).map(m => { const r = S.rcpt.filter(x => x.message_id === m.id); return { ...m, total: r.length, read: r.filter(x => x.read_at).length } }).reverse() },
+    async deleteMessage(id) { S.msgs = S.msgs.filter(m => m.id !== id); S.rcpt = S.rcpt.filter(r => r.message_id !== id); save() },
+    async inbox(id) { return S.rcpt.filter(r => r.student_id === id).map(r => ({ ...S.msgs.find(m => m.id === r.message_id), read: !!r.read_at })).filter(m => m.id).reverse() },
+    async markRead() { S.rcpt.forEach(r => { if (r.student_id === uid() && !r.read_at) r.read_at = new Date().toISOString() }); save() },
   };
 }
 
@@ -152,7 +198,7 @@ const isT = () => D.me?.role === 'teacher';
 async function loadLevel(n) {
   if (D.content[n]) return D.content[n];
   const L = LEVELS.find(l => l.n === n); if (!L?.file) return null;
-  const r = await fetch(L.file + '?v=13'); D.content[n] = await r.json(); return D.content[n];
+  const r = await fetch(L.file + '?v=14'); D.content[n] = await r.json(); return D.content[n];
 }
 async function boot() {
   try {
@@ -160,12 +206,13 @@ async function boot() {
     if (!D.user) { render(); return }
     D.me = await API.me(D.user.id);
     for (const L of LEVELS) if (L.file) await loadLevel(L.n);
-    if (isT()) { D.groups = await API.groups(D.me.id); if (!U.grp && D.groups[0]) U.grp = D.groups[0].id; if (U.grp) await loadMembers(); if (!['groups', 'progress', 'rating', 'lessons'].includes(U.tab)) U.tab = 'groups' }
-    else { D.group = await API.myGroup(D.me.id); D.prog = await API.progress(D.me.id); D.srs = await API.srs(D.me.id); D.dailyDone = await API.dailyDone(D.me.id); if (D.group) D.board = await API.board(U.period) }
-    $('me').textContent = D.me.full_name + (isT() ? ' · учитель' : ''); $('logout').hidden = false;
+    if (isT()) { D.groups = await API.groups(D.me.id); if (!U.grp && D.groups[0]) U.grp = D.groups[0].id; if (U.grp) { await loadMembers(); D.tasks = await API.tasks(U.grp) } D.sent = await API.sent(); if (!['groups', 'progress', 'rating', 'lessons', 'tasks', 'messages'].includes(U.tab)) U.tab = 'groups' }
+    else { D.group = await API.myGroup(D.me.id); D.prog = await API.progress(D.me.id); D.srs = await API.srs(D.me.id); D.dailyDone = await API.dailyDone(D.me.id); D.tasks = await API.myTasks(D.me.id); D.inbox = await API.inbox(D.me.id); if (D.group) D.board = await API.board(U.period) }
+    $('me').textContent = D.me.full_name + (isT() ? ' · учитель' : ''); $('logout').hidden = false; bell();
     render();
   } catch (e) { fail(e); $('app').innerHTML = '<div class="loading">Не удалось загрузить данные. Обновите страницу.</div>' }
 }
+function bell() { const b = $('bell'), n = D.inbox.filter(m => !m.read).length; b.hidden = !D.me || isT(); b.innerHTML = '🔔' + (n ? `<b class="cnt">${n}</b>` : '') }
 async function loadMembers() { const r = await API.members(U.grp); D.members = r.members; D.mprog = r.prog }
 
 /* ===== прогресс ===== */
@@ -197,11 +244,11 @@ function dailyCard() {
 }
 
 /* ===== экраны ===== */
-const NAV = { st: [['home', 'Главная'], ['lessons', 'Уроки'], ['rating', 'Рейтинг']], te: [['groups', 'Группы'], ['progress', 'Прогресс'], ['rating', 'Рейтинг'], ['lessons', 'Уроки']] };
-function nav() { $('nav').innerHTML = NAV[isT() ? 'te' : 'st'].map(([k, t]) => `<button data-tab="${k}" class="${U.tab === k ? 'on' : ''}">${t}</button>`).join('') }
+const NAV = { st: [['home', 'Главная'], ['lessons', 'Уроки'], ['tasks', 'Задания'], ['rating', 'Рейтинг']], te: [['groups', 'Группы'], ['progress', 'Прогресс'], ['tasks', 'Задания'], ['messages', 'Письма'], ['rating', 'Рейтинг'], ['lessons', 'Уроки']] };
+function nav() { $('nav').classList.toggle('many', isT()); $('nav').innerHTML = NAV[isT() ? 'te' : 'st'].map(([k, t]) => `<button data-tab="${k}" class="${U.tab === k ? 'on' : ''}">${t}</button>`).join('') }
 function render() {
   $('demo').hidden = !DEMO;
-  if (!D.user) { $('nav').innerHTML = ''; $('me').textContent = ''; $('logout').hidden = true; $('app').innerHTML = authView(); return }
+  if (!D.user) { $('nav').innerHTML = ''; $('me').textContent = ''; $('logout').hidden = true; $('bell').hidden = true; $('app').innerHTML = authView(); return }
   if (!D.me) { $('app').innerHTML = '<div class="loading">Загрузка…</div>'; return }
   if ((D.me.full_name || '').trim().length < 2) { $('nav').innerHTML = ''; $('app').innerHTML = nameView(); return }
   if (!isT() && !D.group) { $('nav').innerHTML = ''; $('app').innerHTML = joinView(); return }
@@ -232,6 +279,7 @@ const V = {
      <div class="ar big" style="text-align:center">فَعَلَ يَفْعُلُ</div></section>
      ${nx ? `<div class="card" style="margin-top:16px"><div class="mut small">Следующий урок · уровень ${nx.lv}</div><h3 style="margin:.2em 0">${nx.n}. ${arw(nx.title)}</h3><p class="mut" style="margin:.2em 0 12px">${arw(nx.goal)}</p><button class="btn" data-open="${nx.lv}:${nx.n}">Открыть урок</button></div>`
       : `<div class="card" style="margin-top:16px"><h3>Все готовые уровни пройдены! 🎉</h3><p class="mut">Следующий уровень появится здесь, как только будет готов.</p></div>`}
+     ${(() => { const d = today(), n = D.tasks.filter(t => !t.mine && d >= t.open_from && (t.kind === 'hw' || d <= t.due)).length; return n ? `<div class="card" style="margin-top:16px"><h3>Задания от учителя: ${n}</h3><button class="btn" data-tab="tasks">Открыть задания</button></div>` : '' })()}
      ${dailyCard()}
      <div class="card" style="margin-top:16px"><h3>Рейтинг группы за неделю</h3>${boardList(me.slice(0, 5))}${pos > 5 ? `<p class="mut small">Ваше место: ${pos}</p>` : ''}</div>`;
   },
@@ -252,10 +300,12 @@ const V = {
     return `<h2>Рейтинг</h2>${sel}<div class="row" style="margin:10px 0">${tabs}</div><div class="card">${boardList(D.board.slice().sort((a, b) => b.xp - a.xp))}</div>`;
   },
   groups() {
-    return `<h2>Группы</h2><div class="list">${D.groups.map(g => `<div class="item"><div class="grow"><b>${esc(g.name)}</b><div class="mut small">Код для вступления: <b class="code" style="letter-spacing:.12em">${esc(g.invite_code)}</b></div></div><button class="chip ${U.grp === g.id ? 'on' : ''}" data-grp="${g.id}">${U.grp === g.id ? 'Выбрана' : 'Выбрать'}</button></div>`).join('') || '<p class="mut">Групп пока нет.</p>'}</div>
-     <form class="form card" id="f-grp" style="margin-top:16px"><h3>Новая группа</h3><div><label for="gn">Название</label><input type="text" id="gn" required placeholder="Например: Сарф · мужской класс"></div><button class="btn">Создать</button></form>
-     ${U.grp ? `<h3 style="margin-top:22px">Ученики (${D.members.length})</h3><div class="list">${D.members.map(m => `<div class="item"><div class="grow"><b>${esc(m.full_name)}</b><div class="mut small">${m.xp} очков · ${D.mprog.filter(p => p.student_id === m.id && p.passed).length} уроков пройдено · серия ${m.streak || 0} · норма сегодня ${m.daily_today ? '✓' : '—'} · был(а) ${m.last_active || '—'}</div></div><button class="btn sm del" data-rm="${m.id}">Убрать</button></div>`).join('') || '<p class="mut">Пока никто не вступил. Отправьте ученикам код группы.</p>'}</div>` : ''}`;
+    return `<h2>Группы</h2><div class="list">${D.groups.map(g => `<div class="item"><div class="grow"><b>${esc(g.name)}</b>${g.gender ? ` <span class="tag">${g.gender === 'm' ? 'мужской' : 'женский'}</span>` : ''}<div class="mut small">Код для вступления: <b class="code" style="letter-spacing:.12em">${esc(g.invite_code)}</b></div></div><button class="chip ${U.grp === g.id ? 'on' : ''}" data-grp="${g.id}">${U.grp === g.id ? 'Выбрана' : 'Выбрать'}</button></div>`).join('') || '<p class="mut">Групп пока нет.</p>'}</div>
+     <form class="form card" id="f-grp" style="margin-top:16px"><h3>Новая группа</h3><div><label for="gn">Название</label><input type="text" id="gn" required placeholder="Например: Сарф · мужской класс"></div><div><label for="gg">Класс</label><select id="gg"><option value="">не указан</option><option value="m">мужской</option><option value="f">женский</option></select></div><button class="btn">Создать</button></form>
+     ${U.grp ? `<h3 style="margin-top:22px">Ученики (${D.members.length})</h3><div class="list">${D.members.map(memberRow).join('') || '<p class="mut">Пока никто не вступил. Отправьте ученикам код группы.</p>'}</div>` : ''}`;
   },
+  tasks() { return isT() ? tasksTeacher() : tasksStudent() },
+  messages() { return messagesView() },
   progress() {
     const lv = U.plevel, c = D.content[lv]; if (!U.grp) return '<p class="mut">Сначала создайте группу.</p>';
     const ls = c.lessons;
@@ -266,6 +316,55 @@ const V = {
      ${D.members.map(m => `<tr><td><b>${esc(m.full_name)}</b><div class="mut small">был(а) ${m.last_active || '—'}</div></td><td class="n">${m.xp}</td><td class="n">${m.streak || 0}</td>${ls.map(l => cell(m.id, l.n)).join('')}</tr>`).join('') || `<tr><td colspan="${ls.length + 3}" class="mut">В группе пока нет учеников.</td></tr>`}</tbody></table></div>`;
   },
 };
+function memberRow(m) {
+  const info = `${m.xp} очков · ${D.mprog.filter(p => p.student_id === m.id && p.passed).length} уроков пройдено · серия ${m.streak || 0} · норма сегодня ${m.daily_today ? '✓' : '—'} · был(а) ${m.last_active || '—'}`;
+  const e = U.edit?.id === m.id ? U.edit.mode : null, others = D.groups.filter(g => g.id !== U.grp);
+  const extra = e === 'name' ? `<form class="row" id="f-rename" style="margin-top:8px;gap:8px"><input type="text" id="rn" value="${esc(m.full_name)}" required style="flex:1;min-width:0"><button class="btn sm">Сохранить</button></form>`
+    : e === 'move' ? `<div class="row" style="margin-top:8px"><span class="mut small">Перевести в:</span>${others.map(g => `<button class="chip" data-move="${g.id}">${esc(g.name)}</button>`).join('') || '<span class="mut small">других групп нет</span>'}</div>` : '';
+  return `<div class="item" style="flex-wrap:wrap"><div class="grow"><b>${esc(m.full_name)}</b><div class="mut small">${info}</div>${extra}</div>
+    <div class="row" style="gap:6px"><button class="chip" data-edit="name:${m.id}">Имя</button><button class="chip" data-edit="move:${m.id}">Перевести</button><button class="btn sm del" data-rm="${m.id}">Убрать</button></div></div>`;
+}
+const fmtD = d => d ? d.split('-').reverse().join('.') : '';
+const taskMeta = t => `Уровень ${t.level}, уроки ${t.lesson_from}–${t.lesson_to} · ${plural(t.n, 'вопрос', 'вопроса', 'вопросов')}${t.kind === 'exam' ? ` · ${t.minutes} мин` : ''} · ${t.kind === 'exam' ? `с ${fmtD(t.open_from)} по ${fmtD(t.due)}` : `сдать до ${fmtD(t.due)}`}`;
+function tasksStudent() {
+  const d = today();
+  const row = t => { const a = t.mine; let act;
+    if (a?.finished_at) act = `<span class="tag ok">${a.ok} из ${a.n}${a.late ? ' · с опозданием' : ''}</span>`;
+    else if (a) act = '<span class="tag late">попытка прервана</span>';
+    else if (d < t.open_from) act = `<span class="tag">откроется ${fmtD(t.open_from)}</span>`;
+    else if (t.kind === 'exam' && d > t.due) act = '<span class="tag late">срок прошёл</span>';
+    else act = `<button class="btn sm" data-task="${t.id}">${t.kind === 'exam' ? 'Начать экзамен' : 'Выполнить'}</button>`;
+    return `<div class="item" style="flex-wrap:wrap"><div class="grow"><b>${esc(t.title)}</b> <span class="tag">${t.kind === 'exam' ? 'экзамен' : 'домашнее задание'}</span><div class="mut small">${taskMeta(t)}${t.kind === 'hw' && !a && d > t.due ? ' · <b>срок прошёл, сдайте с опозданием</b>' : ''}</div></div>${act}</div>` };
+  return `<h2>Задания</h2><p class="mut small">Попытка одна. Экзамен идёт по времени; домашнее задание — 3 очка за верный ответ и +20 за все верные.</p><div class="list">${D.tasks.map(row).join('') || '<p class="mut">Учитель пока ничего не задал.</p>'}</div>`;
+}
+function tasksTeacher() {
+  if (!U.grp) return '<p class="mut">Сначала создайте группу.</p>';
+  const d = today(), lv = LEVELS.filter(L => D.content[L.n]);
+  const res = t => D.members.map(m => { const a = t.attempts.find(x => x.student_id === m.id); return `<tr><td>${esc(m.full_name)}</td><td class="n">${a?.finished_at ? `<b>${a.ok} из ${a.n}</b> (${Math.round(a.ok / a.n * 100)}%)${a.late ? ' · поздно' : ''}` : a ? 'прервал(а)' : '<span class="mut">не сдавал(а)</span>'}</td></tr>` }).join('');
+  return `<h2>Задания и экзамены</h2>${groupSel()}
+   <form class="form card" id="f-task" style="margin-top:12px"><h3>Новое задание</h3>
+    <div><label for="tk">Вид</label><select id="tk"><option value="hw">Домашнее задание (тест)</option><option value="exam">Экзамен (по времени)</option></select></div>
+    <div><label for="tt">Название</label><input type="text" id="tt" required maxlength="120" placeholder="Например: Мади и мудари'"></div>
+    <div class="row" style="gap:10px"><div style="flex:1"><label for="tl">Уровень</label><select id="tl">${lv.map(L => `<option value="${L.n}">${L.n}</option>`).join('')}</select></div>
+     <div style="flex:1"><label for="tf">Уроки с</label><input type="text" inputmode="numeric" id="tf" value="1" required></div><div style="flex:1"><label for="to">по</label><input type="text" inputmode="numeric" id="to" value="3" required></div></div>
+    <div class="row" style="gap:10px"><div style="flex:1"><label for="tn">Вопросов</label><input type="text" inputmode="numeric" id="tn" value="15" required></div><div style="flex:1"><label for="tm">Минут (экзамен)</label><input type="text" inputmode="numeric" id="tm" value="20"></div></div>
+    <div class="row" style="gap:10px"><div style="flex:1"><label for="ts">Открыть с</label><input type="date" id="ts" value="${d}" required></div><div style="flex:1"><label for="td">Срок</label><input type="date" id="td" value="${addDays(d, 7)}" required></div></div>
+    <button class="btn">Задать группе</button></form>
+   <h3 style="margin-top:22px">Заданные</h3>${D.tasks.map(t => `<div class="card" style="margin-top:12px"><div class="row" style="justify-content:space-between"><div><b>${esc(t.title)}</b> <span class="tag">${t.kind === 'exam' ? 'экзамен' : 'ДЗ'}</span><div class="mut small">${taskMeta(t)}</div></div><button class="btn sm del" data-deltask="${t.id}">Удалить</button></div>
+     <details style="margin-top:8px"><summary class="small" style="cursor:pointer;font-weight:700">Результаты: сдали ${t.attempts.filter(a => a.finished_at).length} из ${D.members.length}</summary><table><tbody>${res(t)}</tbody></table></details></div>`).join('') || '<p class="mut">Пока ничего не задано.</p>'}`;
+}
+function messagesView() {
+  const opts = [`<option value="all:">Всем ученикам</option>`, `<option value="class:m">Мужской класс</option>`, `<option value="class:f">Женский класс</option>`]
+    .concat(D.groups.map(g => `<option value="group:${g.id}">Группа: ${esc(g.name)}</option>`), D.members.map(m => `<option value="student:${m.id}">${esc(m.full_name)}</option>`));
+  return `<h2>Сообщения ученикам</h2><form class="form card" id="f-msg"><div><label for="mk">Кому</label><select id="mk">${opts.join('')}</select><div class="mut small">Отдельные ученики — из выбранной группы.</div></div>
+    <div><label for="mt">Заголовок</label><input type="text" id="mt" required maxlength="120"></div><div><label for="mb">Текст</label><textarea id="mb" required maxlength="4000"></textarea></div><button class="btn">Отправить</button></form>
+   <h3 style="margin-top:22px">Отправленные</h3><div class="list">${D.sent.map(m => `<div class="item" style="flex-wrap:wrap"><div class="grow"><b>${esc(m.title)}</b><div class="mut small">${esc(m.target)} · ${fmtD(m.created_at.slice(0, 10))} · прочитали ${m.read} из ${m.total}</div><div class="small" style="white-space:pre-wrap;margin-top:4px">${esc(m.body)}</div></div><button class="btn sm del" data-delmsg="${m.id}">Удалить</button></div>`).join('') || '<p class="mut">Пока ничего не отправлено.</p>'}</div>`;
+}
+async function openInbox() {
+  $('ov').classList.add('show');
+  $('ov').innerHTML = `<div class="qz"><div class="qtop"><button class="x" data-act="close" aria-label="Закрыть">×</button><b>Сообщения учителя</b></div><div class="list" style="margin-top:14px">${D.inbox.map(m => `<div class="item" style="${m.read ? '' : 'border-color:var(--ind)'}"><div class="grow"><b>${esc(m.title)}</b><div class="mut small">${fmtD(m.created_at.slice(0, 10))}${m.read ? '' : ' · новое'}</div><div style="white-space:pre-wrap;margin-top:6px">${esc(m.body)}</div></div></div>`).join('') || '<p class="mut">Сообщений пока нет.</p>'}</div></div>`;
+  if (D.inbox.some(m => !m.read)) { await API.markRead(); D.inbox = await API.inbox(D.me.id); bell() }
+}
 const groupSel = () => D.groups.length > 1 ? `<div class="row">${D.groups.map(g => `<button class="chip ${U.grp === g.id ? 'on' : ''}" data-grp="${g.id}">${esc(g.name)}</button>`).join('')}</div>` : '';
 const boardList = rows => rows.length ? `<div class="list">${rows.map((r, i) => `<div class="item" style="${r.id === D.me.id ? 'border-color:var(--ind)' : ''}"><b style="width:24px">${i + 1}</b><div class="grow">${esc(r.full_name)}<div class="mut small">${plural(r.passed, 'урок пройден', 'урока пройдено', 'уроков пройдено')}</div></div><b>${r.xp}</b></div>`).join('')}</div>` : '<p class="mut">Пока пусто.</p>';
 
@@ -296,6 +395,25 @@ async function startQuiz(kind) {
   Q = { kind, lv, n, list: pick.map(q => ({ ...q, order: shuf(q.options.map((_, i) => i)) })), at: 0, ok: 0, first: 0, ans: null, pick: null, log: [], tok: isT() ? Promise.resolve(null) : API.start(`${kind}:${lv}.${n}`).catch(e => { fail(e); return null }) };
   $('ov').classList.add('show'); drawQ();
 }
+let TM = null;
+async function startTask(id) {
+  const t = D.tasks.find(x => x.id === id); if (!t) return;
+  await loadLevel(t.level);
+  let pool = []; for (const l of D.content[t.level].lessons) if (!l.review && l.n >= t.lesson_from && l.n <= t.lesson_to) pool = pool.concat(l.questions);
+  if (pool.length < 3) throw new Error('В этих уроках нет вопросов');
+  const st = await API.taskStart(id);
+  Q = { kind: 'task', task: t, list: shuf(pool).slice(0, t.n).map(q => ({ ...q, order: shuf(q.options.map((_, i) => i)) })), at: 0, ok: 0, first: 0, ans: null, pick: null, log: [], end: t.kind === 'exam' ? new Date(st).getTime() + t.minutes * 60000 : null };
+  $('ov').classList.add('show'); drawQ();
+  clearInterval(TM); if (Q.end) TM = setInterval(() => { if (!Q || Q.kind !== 'task') return clearInterval(TM); const left = Math.max(0, Q.end - Date.now()), el = $('tm'); if (el) el.textContent = Math.floor(left / 60000) + ':' + String(Math.floor(left / 1000) % 60).padStart(2, '0'); if (left <= 0) { clearInterval(TM); toast('Время вышло'); finish() } }, 500);
+}
+async function finishTask() {
+  const t = Q.task, k = Q.ok, log = Q.log; clearInterval(TM);
+  $('ov').innerHTML = '<div class="qz"><div class="loading">Сохраняем результат…</div></div>'; let r = null;
+  try { r = await API.taskSubmit(t.id, Q.first, k); await API.record(log).catch(() => {}); D.tasks = await API.myTasks(D.me.id); D.srs = await API.srs(D.me.id); D.me = await API.me(D.me.id); D.board = await API.board(U.period) } catch (e) { fail(e) }
+  const ok = r ? r.ok : k;
+  $('ov').innerHTML = `<div class="qz"><div class="res"><div class="mut" style="font-weight:700">${t.kind === 'exam' ? 'Экзамен сдан' : 'Задание сдано'}</div><div class="score">${Math.round(ok / t.n * 100)}%</div><p>${ok} из ${t.n} верно${r?.xp ? ` · <b>+${r.xp} очков</b>` : ''}</p><p class="mut">Учитель увидит результат.</p><button class="btn" data-act="close">Готово</button></div></div>`;
+  Q = null;
+}
 async function startDaily() {
   const pl = dailyPlan(); if (pl.list.length < 3) return;
   Q = { kind: 'daily', lv: null, n: null, list: pl.list.map(q => ({ ...q, order: shuf(q.options.map((_, i) => i)) })), at: 0, ok: 0, first: 0, ans: null, pick: null, log: [], tok: API.start('daily').catch(e => { fail(e); return null }) };
@@ -306,14 +424,14 @@ function drawQ() {
   const opts = q.order.map(i => `<button class="opt ${isAr(q.options[i]) ? 'ar' : ''}" data-o="${i}">${isAr(q.options[i]) ? esc(q.options[i]) : arw(q.options[i])}</button>`).join('');
   let fb = '';
   if (Q.ans != null) fb = `<div class="fbbox ${Q.ans ? 'g' : 'w'}">${Q.ans ? 'Верно!' : 'Правильный ответ:'}${Q.ans ? '' : `<div>${isAr(q.options[q.answer]) ? `<span class="ar">${esc(q.options[q.answer])}</span>` : arw(q.options[q.answer])}</div>`}${q.explain ? `<div class="small" style="font-weight:400;margin-top:6px">${arw(q.explain)}</div>` : ''}</div><button class="btn" style="width:100%" data-act="next">${Q.at + 1 < Q.list.length ? 'Дальше' : 'Завершить'}</button>`;
-  $('ov').innerHTML = `<div class="qz"><div class="qtop"><button class="x" data-act="close" aria-label="Закрыть">×</button><div class="prog"><i style="width:${Q.at / Q.list.length * 100}%"></i></div><span class="small mut">${Q.at + 1}/${Q.list.length}</span></div>
+  $('ov').innerHTML = `<div class="qz"><div class="qtop"><button class="x" data-act="close" aria-label="Закрыть">×</button><div class="prog"><i style="width:${Q.at / Q.list.length * 100}%"></i></div><span class="small mut">${Q.at + 1}/${Q.list.length}</span>${Q.end ? '<b id="tm" class="small" style="margin-left:8px"></b>' : ''}</div>
    <div class="qask">${arw(q.prompt)}</div>${q.ar ? `<div class="ar qbig">${esc(q.ar)}</div>` : ''}<div class="opts">${opts}</div><div class="fb">${fb}</div></div>`;
   if (Q.ans != null) document.querySelectorAll('.opt').forEach(b => { b.disabled = true; if (+b.dataset.o === q.answer) b.classList.add('good'); else if (+b.dataset.o === Q.pick) b.classList.add('wrong') });
 }
 function answer(i) {
   const q = Q.list[Q.at]; Q.pick = i; Q.ans = i === q.answer;
   if (!q.rep) { Q.first++; if (Q.ans) Q.ok++; Q.log.push({ id: q.id, ok: Q.ans }) }
-  if (!Q.ans && Q.kind !== 'test' && !q.rep) Q.list.push({ ...q, rep: true, order: shuf(q.order) });   // ошибку повторить в конце
+  if (!Q.ans && (Q.kind === 'practice' || Q.kind === 'daily') && !q.rep) Q.list.push({ ...q, rep: true, order: shuf(q.order) });   // ошибку повторить в конце
   drawQ();
 }
 async function finishDaily() {
@@ -325,6 +443,7 @@ async function finishDaily() {
 }
 async function finish() {
   if (Q.kind === 'daily') return finishDaily();
+  if (Q.kind === 'task') return finishTask();
   const { kind, lv, n } = Q, total = Q.first, k = Q.ok, sc = Math.round(k / total * 100), pass = D.content[lv].pass_pct, log = Q.log;
   $('ov').innerHTML = '<div class="qz"><div class="loading">Сохраняем результат…</div></div>';
   let r = null;
@@ -345,16 +464,23 @@ document.addEventListener('click', async e => {
     else if (d.open) { const [lv, n] = d.open.split(':').map(Number); await loadLevel(lv); U.lesson = [lv, n]; render() }
     else if (d.quiz) startQuiz(d.quiz);
     else if (d.daily) startDaily();
+    else if (d.task) await startTask(d.task);
+    else if (b.id === 'bell') await openInbox();
+    else if (d.edit) { const [mode, id] = d.edit.split(':'); U.edit = U.edit?.id === id && U.edit.mode === mode ? null : { id, mode }; render() }
+    else if (d.move) { await API.moveStudent(U.edit.id, d.move); U.edit = null; await loadMembers(); toast('Ученик переведён'); render() }
+    else if (d.deltask) { if (b.dataset.sure) { await API.deleteTask(d.deltask); D.tasks = await API.tasks(U.grp); render() } else { b.dataset.sure = 1; b.textContent = 'Точно удалить?' } }
+    else if (d.delmsg) { if (b.dataset.sure) { await API.deleteMessage(d.delmsg); D.sent = await API.sent(); render() } else { b.dataset.sure = 1; b.textContent = 'Точно удалить?' } }
     else if (d.goal) { await API.setGoal(+d.goal); D.me = await API.me(D.me.id); render() }
     else if (d.o != null && Q && Q.ans == null) answer(+d.o);
     else if (d.period) { U.period = d.period; D.board = await API.board(U.period, isT() ? U.grp : null); render() }
     else if (d.plevel) { U.plevel = +d.plevel; render() }
-    else if (d.grp) { U.grp = d.grp; await loadMembers(); if (U.tab === 'rating') D.board = await API.board(U.period, U.grp); render() }
+    else if (d.grp) { U.grp = d.grp; U.edit = null; await loadMembers(); D.tasks = await API.tasks(U.grp); if (U.tab === 'rating') D.board = await API.board(U.period, U.grp); render() }
     else if (d.rm) { if (b.dataset.sure) { await API.removeMember(U.grp, d.rm); await loadMembers(); render() } else { b.dataset.sure = 1; b.textContent = 'Точно убрать?' } }
     else if (d.act === 'back') { U.lesson = null; U.tab = 'lessons'; render() }
     else if (d.act === 'next') { if (Q.at + 1 < Q.list.length) { Q.at++; Q.ans = null; Q.pick = null; drawQ() } else finish() }
+    else if (d.act === 'close' && Q?.kind === 'task') { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = '✓'; toast('Попытка одна. Нажмите ещё раз — результат будет засчитан как есть'); return } await finish() }
     else if (d.act === 'close') { if (Q && Q.at > 0 && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = '✓'; b.title = 'Нажмите ещё раз: результат не сохранится'; toast('Нажмите ещё раз, чтобы прервать — результат не сохранится'); return } Q = null; $('ov').classList.remove('show'); $('ov').innerHTML = ''; render() }
-    else if (b.id === 'logout') { await API.signOut(); Object.assign(D, { user: null, me: null, group: null, prog: [] }); U.tab = 'home'; U.auth = 'login'; U.lesson = null; render() }
+    else if (b.id === 'logout') { await API.signOut(); Object.assign(D, { user: null, me: null, group: null, prog: [], srs: [], tasks: [], inbox: [], sent: [], members: [], groups: [] }); U.grp = null; U.edit = null; U.tab = 'home'; U.auth = 'login'; U.lesson = null; render() }
   } catch (x) { fail(x) }
 });
 document.addEventListener('submit', async e => {
@@ -363,7 +489,19 @@ document.addEventListener('submit', async e => {
     if (f.id === 'f-auth') { const em = $('a-email').value.trim(), pw = $('a-pass').value; if (U.auth === 'reg') await API.signUp($('a-name').value.trim(), em, pw); else await API.signIn(em, pw); U.authErr = ''; await boot() }
     if (f.id === 'f-name') { await API.setName($('nm').value); await boot() }
     if (f.id === 'f-join') { await API.join($('jc').value); toast('Вы в группе!'); await boot() }
-    if (f.id === 'f-grp') { const g = await API.createGroup($('gn').value.trim(), D.me.id); D.groups.push(g); U.grp = g.id; await loadMembers(); render() }
+    if (f.id === 'f-rename') { await API.setStudentName(U.edit.id, $('rn').value); U.edit = null; await loadMembers(); toast('Имя изменено'); render() }
+    if (f.id === 'f-task') {
+      const num = id => parseInt($(id).value, 10), kind = $('tk').value;
+      const t = { kind, group_id: U.grp, teacher_id: D.me.id, title: $('tt').value.trim(), level: +$('tl').value, lesson_from: num('tf'), lesson_to: num('to'), n: num('tn'), minutes: kind === 'exam' ? num('tm') : null, open_from: $('ts').value, due: $('td').value };
+      const max = lastN(t.level);
+      if (!(t.lesson_from >= 1 && t.lesson_to <= max && t.lesson_from <= t.lesson_to)) throw new Error(`Уроки: от 1 до ${max}`);
+      if (!(t.n >= 5 && t.n <= 60)) throw new Error('Вопросов: от 5 до 60');
+      if (kind === 'exam' && !(t.minutes >= 3 && t.minutes <= 180)) throw new Error('Минут: от 3 до 180');
+      if (t.open_from > t.due) throw new Error('Срок раньше даты открытия');
+      await API.createTask(t); D.tasks = await API.tasks(U.grp); toast('Задано'); render();
+    }
+    if (f.id === 'f-msg') { const [kind, target] = $('mk').value.split(':'); await API.sendMessage(kind, target, $('mt').value, $('mb').value); D.sent = await API.sent(); toast('Отправлено'); render() }
+    if (f.id === 'f-grp') { const g = await API.createGroup($('gn').value.trim(), D.me.id, $('gg').value); D.groups.push(g); U.grp = g.id; await loadMembers(); render() }
   } catch (x) { U.authErr = x.message === 'Invalid login credentials' ? 'Неверная почта или пароль' : x.message; if (f.id === 'f-auth') render(); else fail(x) }
 });
 boot();

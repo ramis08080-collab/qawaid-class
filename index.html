@@ -199,12 +199,14 @@ details.sh{border-top:1px solid var(--line,#e5e7eb);padding:8px 0}details.sh:fir
 .ayah{padding:10px 0;border-bottom:1px solid var(--line)}.ayah:last-child{border-bottom:0}.ayah>.ar{font-size:26px;line-height:1.8}
 .verse{font-size:22px;line-height:1.9;text-align:center}
 td.tcell{font-size:22px;white-space:nowrap}
+#bell{position:relative;padding:7px 10px}#bell .cnt{position:absolute;top:-4px;right:-4px;background:#d33;color:#fff;border-radius:999px;font-size:11px;min-width:18px;height:18px;line-height:18px;text-align:center;padding:0 4px}
+nav.many{overflow-x:auto}nav.many button{font-size:13px!important;padding-left:6px!important;padding-right:6px!important;white-space:nowrap}
 #demo{background:#fff3c4;color:#5a4300;text-align:center;font-size:13px;font-weight:700;padding:4px 8px}
 .ov{position:fixed;inset:0;z-index:30;background:var(--bg);overflow:auto;display:none}.ov.show{display:block}
 </style></head><body>
 <div id="demo" hidden>Демо-режим: данные хранятся только в этом браузере</div>
-<header><div class="bar"><div class="logo"><span>Класс сарфа</span></div><span class="who-me" id="me"></span><button class="chip" id="logout" hidden>Выйти</button></div><nav id="nav"></nav></header>
+<header><div class="bar"><div class="logo"><span>Класс сарфа</span></div><span class="who-me" id="me"></span><button class="chip" id="bell" hidden aria-label="Сообщения"></button><button class="chip" id="logout" hidden>Выйти</button></div><nav id="nav"></nav></header>
 <main id="app"><div class="loading">Загрузка…</div></main>
 <div class="ov" id="ov"></div><div class="toast" id="toast"></div>
-<script src="app.js?v=13"></script>
+<script src="app.js?v=14"></script>
 </body></html>
