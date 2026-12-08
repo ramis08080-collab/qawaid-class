@@ -69,3 +69,26 @@ def add_term_questions(lessons, level, per_review=8, per_final=12):
             R['questions'].append({'kind': 'term', 'prompt': 'Как это называется по-арабски? ' + defin[0].upper() + defin[1:] + '.',
                                    'ar': '', 'options': opts, 'answer': opts.index(ar),
                                    'explain': f'«{ar}» — {name}: {defin}. Урок {ln}.', 'id': f"{level}.{R['n']}.{k}"})
+
+
+
+def _norm_ar(s):
+    return re.sub(r'[ً-ْـ"«»،,.:\s]', '', s).replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
+
+
+def apply_matn(lessons, items):
+    """Строки матна в блоках шарха и в списках «Из матна»: полная огласовка, смысл, трудные слова.
+    items — список словарей src (как строка стоит в уроке), ar, ru, words."""
+    by = {_norm_ar(v['src']): v for v in items}
+    def conv(m):
+        if isinstance(m, dict):
+            return m
+        v = by.get(_norm_ar(m))
+        assert v, 'нет перевода для строки матна: ' + m
+        return {'ar': v['ar'], 'ru': v['ru'], 'words': [list(w) for w in v['words']], 'src': m}
+    for L in lessons:
+        for s in L.get('sharh') or []:
+            s['matn'] = [conv(m) for m in (s.get('matn') or []) if m]
+        vs = L.get('verses')
+        for v in ([vs] if isinstance(vs, dict) else (vs or [])):
+            v['lines'] = [conv(m) for m in v['lines']]

@@ -22,7 +22,7 @@ const LEVELS = [
 const LV = n => LEVELS.find(L => L.n === n);
 const CR = id => COURSES.find(c => c.id === id);
 const lvName = n => { const L = LV(n); return L ? `${CR(L.c).title} · уровень ${L.num}` : 'Уровень ' + n };
-const VER = 26;
+const VER = 27;
 
 /* ===== утилиты ===== */
 const $ = id => document.getElementById(id);
@@ -530,7 +530,7 @@ async function startQuiz(kind) {
   const sarf = isSarf(lv), quiet = sarf && kind === 'test';
   let extra = [], cards = [], want = kind === 'test' ? l.test_n : 20;
   if (sarf) {
-    const src = l.review ? covered(lv, l) : [l];   // проверочный урок берёт задания пройденных уроков
+    const src = l.review ? covered(lv, l).concat([l]) : [l];   // проверочный урок берёт задания пройденных уроков
     const tb = shuf(src.flatMap(x => pronTables(x).concat(fillDrills(x))))[0];   // таблица спряжения или цепочка форм
     if (tb) extra.push(tb);
     if (kind !== 'test') { const g = shuf(src.flatMap(gameDrills))[0]; if (g) extra.push(g) }   // пары или группы — только в упражнениях
@@ -643,7 +643,7 @@ function pairTap(side, i) {
 function drawSort(q) {
   const done = Q.ans != null, it = q.items[q.cur];
   $('ov').innerHTML = `<div class="qz">${qtop()}<div class="qask">${arw(q.title)}${done ? '' : ` · ${q.cur + 1} из ${q.items.length}`}</div>
-   ${done ? `<div class="sres">${q.items.map((x, i) => `<div class="${q.bad[i] ? 'bad' : 'good'}"><span class="ar">${esc(x[0])}</span><span class="ar">${esc(q.groups[x[1]])}</span></div>`).join('')}</div>` : `<div class="ar qbig" style="font-size:clamp(32px,8vw,48px)">${esc(it[0])}</div><div class="bank two" dir="rtl">${q.groups.map((g, i) => `<button class="opt ar ${q.miss === i ? 'wrong' : ''}" data-sg="${i}">${esc(g)}</button>`).join('')}</div>`}
+   ${done ? `<div class="sres">${q.items.map((x, i) => `<div class="${q.bad[i] ? 'bad' : 'good'}"><span class="ar">${esc(x[0])}</span><span class="${isAr(q.groups[x[1]]) ? 'ar' : 'small'}">${esc(q.groups[x[1]])}</span></div>`).join('')}</div>` : `<div class="ar qbig" style="font-size:clamp(32px,8vw,48px)">${esc(it[0])}</div><div class="bank two" dir="${isAr(q.groups[0]) ? 'rtl' : 'ltr'}">${q.groups.map((g, i) => `<button class="opt ${isAr(g) ? 'ar' : ''} ${q.miss === i ? 'wrong' : ''}" data-sg="${i}">${esc(g)}</button>`).join('')}</div>`}
    <div class="fb">${done ? `<div class="fbbox ${q.bad.some(Boolean) ? 'w' : 'g'}">${q.bad.some(Boolean) ? 'Красным отмечены глаголы, где была ошибка.' : 'Всё разложено без ошибок!'}</div>${nextBtn()}` : ''}</div></div>`;
 }
 function sortTap(i) {
