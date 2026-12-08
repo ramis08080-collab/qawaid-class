@@ -87,20 +87,68 @@ def num(s):
     m = re.match(r'\s*([٠-٩]+)\s*\.', s)
     return int(''.join(str(AD.index(c)) for c in m.group(1))) if m else None
 
+def load_words():
+    """Слова из tools/alfiya_words.txt: «номер: слово=перевод; слово=перевод»."""
+    w = dict(WORDS); p = os.path.join(R, 'tools/alfiya_words.txt')
+    for ln in open(p, encoding='utf-8'):
+        ln = ln.strip()
+        if not ln or ln.startswith('#'): continue
+        n, rest = ln.split(':', 1); items = []
+        for it in rest.split(';'):
+            it = it.strip()
+            if not it: continue
+            a, b = it.split('=', 1); a, b = a.strip(), b.strip(); assert a and b, ln
+            assert re.search('[؀-ۿ]', a) and not re.search('[А-Яа-яЁё]', a), ln
+            items.append([a, b])
+        assert int(n) not in w, n
+        w[int(n)] = items
+    return w
+
+bare = lambda t: re.sub('[ً-ْٰـ«»]', '', t).replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا').replace('ى', 'ي')
+def fit(words, line):
+    """Для половины байта (с «…») оставляем только слова, которые в ней есть."""
+    if '…' not in line: return words
+    L = bare(line); out = []
+    for a, b in words:
+        k = bare(a.split()[0]); k = k[2:] if k.startswith('ال') else k
+        if k[:3] in L: out.append([a, b])
+    return out
+
+def auto_drills(l):
+    """Задания, собранные из уже написанного в уроке: слова байтов и короткие определения терминов."""
+    out = []; ws = []; seen = set()
+    for s in l.get('sharh') or []:
+        for m in s.get('matn') or []:
+            for a, b in (m.get('words') or []) if isinstance(m, dict) else []:
+                if a not in seen and b not in {x[1] for x in ws} and len(b) <= 40: seen.add(a); ws.append([a, b])
+    if len(ws) >= 4: out.append({'t': 'pairs', 'title': 'Слово байта — перевод', 'items': ws})
+    ts = []
+    for t in l.get('terms') or []:
+        ru = t['ru'].strip().rstrip('.')
+        if len(ru) <= 60 and ru not in {x[1] for x in ts} and t['ar'] not in {x[0] for x in ts}: ts.append([t['ar'], ru])
+    if len(ts) >= 4: out.append({'t': 'pairs', 'title': 'Термин — значение', 'items': ts})
+    return out
+
 def main():
-    raw = open(F, encoding='utf-8').read(); d = json.loads(raw); w = dr = 0; miss = set(WORDS)
-    for l in d['lessons']:
-        for s in l.get('sharh') or []:
-            for m in s.get('matn') or []:
-                if isinstance(m, dict) and num(m['ar']) in WORDS:
-                    m['words'] = WORDS[num(m['ar'])]; w += 1; miss.discard(num(m['ar']))
-        if l['n'] in DRILLS: l['drills'] = DRILLS[l['n']]; dr += 1
+    W = load_words()
+    raw = open(F, encoding='utf-8').read(); d = json.loads(raw); w = dr = au = 0; miss = set(W); total = 0
     for n, ds in DRILLS.items():
         for x in ds:
             if x['t'] == 'pairs': assert len({p[1] for p in x['items']}) >= 4 and len({p[0] for p in x['items']}) == len(x['items']), n
             if x['t'] == 'sort': assert all(0 <= i[1] < len(x['groups']) for i in x['items']), n
+    for l in d['lessons']:
+        for s in l.get('sharh') or []:
+            for m in s.get('matn') or []:
+                if isinstance(m, dict) and num(m['ar']):
+                    total += 1
+                    if num(m['ar']) in W: m['words'] = fit(W[num(m['ar'])], m['ar']); w += 1; miss.discard(num(m['ar']))
+        if l['n'] in DRILLS: l['drills'] = DRILLS[l['n']]; dr += 1
+        elif not l.get('review'):
+            a = auto_drills(l)
+            if a: l['drills'] = a; au += 1
+            else: l.pop('drills', None)
     open(F, 'w', encoding='utf-8').write(json.dumps(d, ensure_ascii=False, indent=1) + ('\n' if raw.endswith('\n') else ''))
-    print('байтов со словами:', w, '| уроков с заданиями:', dr, '| не найдены байты:', sorted(miss))
+    print(f'байтов со словами: {w} из {total} | уроков с заданиями: вручную {dr}, из слов и терминов {au} | не найдены байты: {sorted(miss)}')
 
 if __name__ == '__main__':
     main()
