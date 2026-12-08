@@ -721,3 +721,14 @@ def apply_drills(lessons, verbs=None):
     t = main(22)
     L[22]['drills'] = [dict(t='fill', title='Амр хамзованного глагола', rows=[[r[0], 'амр', r[3]] for r in t['rows']]),
                        dict(t='fill', title="Фа'иль хамзованного глагола", rows=[[r[0], "фа'иль", r[4]] for r in t['rows']])]
+
+
+def fix_questions(lessons):
+    """Вопросы «Что это за имя?» со словами, которые учёные относят и к мубаляге, и к сыфа мушаббаха,
+    когда в вариантах есть оба ответа: слово заменяется на «رَزَّاقٌ» (пример Ибн Усаймина). id вопроса сохраняется."""
+    n = 0
+    for L in lessons:
+        for q in L['questions']:
+            if q.get('kind') == 'ntype' and q.get('ar') in ('عَلِيمٌ', 'سَمِيعٌ', 'غَفُورٌ') and 'сыфа мушаббаха' in q['options'] and 'форма мубаляги' in q['options']:
+                q['ar'] = 'رَزَّاقٌ'; q['explain'] = 'رَزَّاقٌ (дарующий удел) — форма мубаляги, вазн فَعَّالٌ'; n += 1
+    return n
