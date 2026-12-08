@@ -41,9 +41,23 @@ function kindOf(q, M) {
   return 'sharh';
 }
 
+// Четвёртый (неверный) вариант для вопросов уровней 1–2, где их было три: src/opt4/levelN.json, ключ — id вопроса.
+// Добавляется только в конец списка, поэтому индекс ответа и порядок прежних вариантов не меняются.
+const OPT4 = {};
+for (const lv of [1, 2]) {
+  const f = path.join(SRC, 'opt4', `level${lv}.json`);
+  if (fs.existsSync(f)) Object.assign(OPT4, JSON.parse(fs.readFileSync(f, 'utf8')));
+}
+function withOpt4(o, id) {
+  const extra = OPT4[id];
+  if (!extra || o.length !== 3) return o.slice();
+  if (o.includes(extra)) throw new Error('opt4 duplicates an option: ' + id);
+  return o.concat([extra]);
+}
+
 function convQ(q, id, M) {
   return {
-    kind: kindOf(q, M), prompt: q.q, ar: '', options: q.o.slice(), answer: q.c,
+    kind: kindOf(q, M), prompt: q.q, ar: '', options: withOpt4(q.o, id), answer: q.c,
     explain: q.e || ('Источник: ' + q.src + '.'), src: q.src, id,
   };
 }
@@ -149,12 +163,12 @@ function level2() {
   }, units, 2, 2100);
 }
 
-// ---------- Уровень 3: «Альфия» (сделаны тома 1–2 шарха Ибн Усаймина, части 1–81) ----------
+// ---------- Уровень 3: «Альфия» (части добавляются по мере готовности: alfN.js) ----------
 function level3() {
   const M = 'матн «Альфии»';
   const notes = [], units = [];
   let howto = null;
-  for (let p = 1; p <= 81; p++) {
+  for (let p = 1; p <= 300; p++) {
     const f = path.join(SRC, 'level3', `alf${p}.js`);
     if (!fs.existsSync(f)) continue;
     const d = require(f);
@@ -164,9 +178,9 @@ function level3() {
     units.push({ label: `Часть ${p}`, reviewLabel: '', lessons: d.lessons.map((l) => convLesson(l, `${l.n}`, `Часть ${p}`, M, 'шарх Ибн Акиля и примечания Мухйиддина Абд аль-Хамида', 3)) });
   }
   return assemble(3, {
-    title: 'Уровень 3. «Альфия» Ибн Малика', book: '«Альфия» Ибн Малика (ум. 672 х.) — тома 1–2 шарха Ибн Усаймина (байты 1–363); том 3 в работе',
+    title: 'Уровень 3. «Альфия» Ибн Малика', book: '«Альфия» Ибн Малика (ум. 672 х.) — по шарху Ибн Усаймина; том 3 в работе (готовые части — в tools/src/level3)',
     sources: ['Матн: Ибн Малик, «Альфия» (байты по печатному шарху Ибн Усаймина)', '«Урок» — шарх Мухаммада ибн Салиха аль-Усаймина (печатное издание, 3 тома)', '«Углублённо» — шарх Ибн Акиля с примечаниями Мухйиддина Абд аль-Хамида («Шамиля» / «Турас», № 9904)', 'Аяты: чтение Хафса; хадисы сверены по «Шамиле»'],
-    howto, notes, finalTitle: 'Экзамен по томам 1–2 (байты 1–363)', finalGoal: '40 вопросов по всем пройденным урокам уровня 3.',
+    howto, notes, finalTitle: 'Экзамен по пройденным урокам уровня 3', finalGoal: '40 вопросов по всем пройденным урокам уровня 3.',
   }, units, 3, 3100);
 }
 
