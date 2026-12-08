@@ -12,6 +12,11 @@ SKIP_SORT = {1: set(), 2: set()}
 try: from nahw_drills_skip import SKIP_SORT
 except ImportError: pass
 
+OV = {}
+for _l in open(os.path.join(R, 'tools/nahw_drills_short.txt'), encoding='utf-8'):
+    if _l.strip() and not _l.startswith('#'):
+        _k, _a, _v = _l.rstrip('\n').split('\t'); OV[(_k, _a)] = _v
+
 def short(ru):
     ru = ru.strip().rstrip('.')
     if len(ru) <= 60: return ru
@@ -23,17 +28,17 @@ def short(ru):
     h = re.split(r'[:—(;]|, ', ru, maxsplit=1)[0].strip().rstrip('.')
     return h if 3 <= len(h) <= 60 else None
 
-def term_pairs(L, i):
+def term_pairs(L, i, lvl):
     it = []
-    def add(t):
-        r = short(t['ru'])
+    def add(t, ln):
+        r = OV.get((f'{lvl}.{ln}', t['ar'])) or short(t['ru'])
         if r and t['ar'] not in {x[0] for x in it} and r.lower() not in {x[1].lower() for x in it}: it.append([t['ar'], r])
-    for t in L[i].get('terms') or []: add(t)
+    for t in L[i].get('terms') or []: add(t, L[i]['n'])
     own = len(it); j = i - 1
     while len(it) < 5 and j >= 0:
         if not L[j]['review'] and not L[j]['final']:
             for t in L[j].get('terms') or []:
-                if len(it) < 6: add(t)
+                if len(it) < 6: add(t, L[j]['n'])
         j -= 1
     if len(it) < 4: return None
     return {'t': 'pairs', 'title': 'Термин — значение' if own == len(it) else 'Термин — значение (с повторением прошлых уроков)', 'items': it}
@@ -64,7 +69,7 @@ def main(show=False):
             l.pop('drills', None)
             if l['review'] or l['final']: continue
             dr = []
-            x = term_pairs(L, i)
+            x = term_pairs(L, i, n)
             if x: dr.append(x); a += 1
             if l['n'] not in SKIP_SORT[n]:
                 s = sort_drill(l)
