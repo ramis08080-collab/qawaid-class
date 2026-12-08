@@ -3,7 +3,8 @@
    Содержание уроков — content/*.json (указатель — content/index.json). Если адрес Supabase не задан, работает демо-режим (данные в браузере). */
 'use strict';
 // Адрес проекта Supabase и его публичный (publishable) ключ. Ключ не секретный: доступ к данным ограничен правилами RLS в базе.
-const CFG = { url: 'https://upfurxwckioqcsqsqpjn.supabase.co', key: 'sb_publishable_G5Cq3aNFfcRiofdgsuo6yw_kc4iHM8_' };
+const CFG = { url: 'https://upfurxwckioqcsqsqpjn.supabase.co', key: 'sb_publishable_G5Cq3aNFfcRiofdgsuo6yw_kc4iHM8_',
+  vapid: 'BP0ctfyqj6sS5p0GGhtNtEbhE1NS0Dj97XDHWRvQq1cRJ2zh15UZDcIXNUKHaFKR8j_UBzBk6p_Dv-uN26gIYxQ' }   // открытый ключ уведомлений (не секрет);
 const DEMO = !CFG.url || new URLSearchParams(location.search).has('demo');   // ?demo — пробный режим: данные только в браузере
 /* Коды уровней: сарф — 1–4, нахв — 11–13 (10 + номер), баляга — 21–23 (20 + номер). Этот код хранится в прогрессе и заданиях. */
 const COURSES = [
@@ -26,7 +27,7 @@ const LEVELS = [
 const LV = n => LEVELS.find(L => L.n === n);
 const CR = id => COURSES.find(c => c.id === id);
 const lvName = n => { const L = LV(n); return L ? `${CR(L.c).title} · уровень ${L.num}` : 'Уровень ' + n };
-const VER = 96;
+const VER = 97;
 
 /* ===== утилиты ===== */
 const $ = id => document.getElementById(id);
@@ -58,14 +59,30 @@ function themeHtml() {
    <div class="mut small">Цвет</div><div class="thg">${THEMES.map(([k, n, a, s2]) => `<button type="button" data-th="${k}" class="${TH.t === k ? 'on' : ''}" aria-pressed="${TH.t === k}"><i style="background:linear-gradient(135deg,${a} 0 60%,${s2} 60% 100%)"></i><span>${n}</span></button>`).join('')}</div>
    <div class="mut small">Режим</div><div class="thm">${TMODES.map(([k, n]) => `<button type="button" class="chip ${TH.m === k ? 'on' : ''}" data-thm="${k}" aria-pressed="${TH.m === k}">${n}</button>`).join('')}</div>
    ${D.me ? `<div class="mut small">Имя</div><form class="row" id="f-name" style="margin:8px 0 16px;gap:8px"><input type="text" id="nm" required value="${esc(D.me.full_name)}" style="flex:1;min-width:0" aria-label="Имя и фамилия"><button class="btn alt sm">Сохранить</button></form>${D.group && !isT() ? `<p class="mut small" style="margin:-6px 0 14px">Группа: <b>${esc(D.group.name)}</b> · ${esc(D.user?.email || '')}</p>` : ''}` : ''}
+   ${D.me && !DEMO ? `<div class="mut small">Уведомления</div>${PUSH_OK ? `<div class="row" style="margin:8px 0 6px;gap:8px;align-items:center"><span style="flex:1">${D.push ? 'Включены на этом устройстве' : 'Выключены на этом устройстве'}</span><button type="button" class="btn alt sm" data-push="${D.push ? 'off' : 'on'}">${D.push ? 'Выключить' : 'Включить'}</button></div><p class="mut small" style="margin:0 0 14px">${isT() ? 'Учителю придёт только пробное уведомление — для проверки.' : 'Сообщения учителя, новые задания и напоминание за день до срока.'}</p>` : `<p class="mut small" style="margin:8px 0 14px">${IOS ? 'На iPhone и iPad уведомления работают, если добавить сайт на экран «Домой»: откройте его в Safari, нажмите «Поделиться» → «На экран „Домой“», запустите с экрана и включите уведомления здесь.' : 'Этот браузер не поддерживает уведомления.'}</p>`}` : ''}
    <button type="button" class="btn" data-thx style="width:100%">Готово</button></div>`;
 }
 function openTheme() { let ov = document.querySelector('.thov'); if (!ov) { ov = document.createElement('div'); ov.className = 'thov'; document.body.appendChild(ov) } ov.innerHTML = themeHtml() }
 function closeTheme() { document.querySelector('.thov')?.remove(); $('thbtn')?.focus() }
 
+/* ===== уведомления (Web Push) ===== */
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const PUSH_OK = !DEMO && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+if (PUSH_OK) navigator.serviceWorker.register('sw.js').catch(() => { });
+const u8 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
+const pushSub = async () => (await navigator.serviceWorker.ready).pushManager.getSubscription();
+async function pushOn() {
+  if (await Notification.requestPermission() !== 'granted') throw new Error('Уведомления запрещены в настройках браузера. Разрешите их для этого сайта и попробуйте снова.');
+  const r = await navigator.serviceWorker.ready, s = await r.pushManager.getSubscription() || await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(CFG.vapid) });
+  await API.pushSave(s.toJSON()); D.push = true; await API.pushTest();
+}
+async function pushOff() { const s = await pushSub(); if (s) { await API.pushDrop(s.endpoint); await s.unsubscribe() } D.push = false }
+// после входа: если на этом устройстве уведомления уже разрешены, привязать подписку к вошедшему пользователю
+async function pushSync() { D.push = false; if (!PUSH_OK || Notification.permission !== 'granted') return; const s = await pushSub(); if (s) { await API.pushSave(s.toJSON()); D.push = true } }
+
 /* ===== данные ===== */
 const D = { user: null, me: null, group: null, prog: [], srs: { due: [], dueN: 0, total: 0 }, plan: null, dailyDone: false, tasks: [], inbox: [], sent: [], content: {}, idx: {}, groups: [], members: [], mprog: [], board: [] };
-const U = { tab: 'home', auth: 'login', authErr: '', recover: location.hash.includes('type=recovery'), course: null, level: null, lesson: null, grp: null, edit: null, period: 'week', plevel: 11, sec: 'all' };
+const U = { tab: 'home', auth: 'login', authErr: /error_description=/.test(location.hash + location.search) ? 'Не удалось войти через Google. Попробуйте ещё раз.' : '', recover: location.hash.includes('type=recovery'), course: null, level: null, lesson: null, grp: null, edit: null, period: 'week', plevel: 11, sec: 'all' };
 
 /* ===== сервер: Supabase или демо ===== */
 const API = DEMO ? demoApi() : sbApi();
@@ -77,7 +94,13 @@ function sbApi() {
     async session() { const { data } = await sb.auth.getSession(); return data.session?.user || null },
     async signUp(name, email, pass) { const d = ok(await sb.auth.signUp({ email, password: pass, options: { data: { full_name: name }, emailRedirectTo: location.origin + location.pathname } })); if (!d.session) throw new Error('Мы отправили письмо на ' + email + '. Откройте его, подтвердите почту и войдите.') },
     async signIn(email, pass) { ok(await sb.auth.signInWithPassword({ email, password: pass })) },
+    async providers() { try { return (await (await fetch(CFG.url + '/auth/v1/settings', { headers: { apikey: CFG.key } })).json()).external || {} } catch (e) { return {} } },   // какие способы входа включены в Supabase
+    async signInGoogle() { ok(await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } })) },
     async signOut() { await sb.auth.signOut() },
+    async pushSave(s) { ok(await sb.rpc('push_subscribe', { p_endpoint: s.endpoint, p_p256dh: s.keys.p256dh, p_auth: s.keys.auth })) },
+    async pushDrop(ep) { ok(await sb.rpc('push_unsubscribe', { p_endpoint: ep })) },
+    async pushTest() { const r = await sb.functions.invoke('push', { body: { op: 'test' } }); if (r.error) throw new Error('Не удалось отправить пробное уведомление'); return r.data },
+    async notify(op, id) { try { await sb.functions.invoke('push', { body: { op, id } }) } catch (e) { } },   // оповещение учеников; ошибка не мешает основному действию
     async resetPassword(email) { ok(await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname })) },
     async setPassword(pass) { ok(await sb.auth.updateUser({ password: pass })) },
     onRecovery(cb) { sb.auth.onAuthStateChange(ev => { if (ev === 'PASSWORD_RECOVERY') cb() }) },
@@ -116,11 +139,11 @@ function sbApi() {
     async moveStudent(sid, g) { ok(await sb.rpc('move_student', { p_student: sid, p_group: g })) },
     async tasks(g) { const t = ok(await sb.from('tasks').select('*, task_attempts(student_id,ok,n,finished_at,late)').eq('group_id', g).order('created_at', { ascending: false })); return t.map(x => ({ ...x, attempts: x.task_attempts || [] })) },
     async myTasks(uid) { const t = ok(await sb.from('tasks').select('*, task_attempts(student_id,ok,n,finished_at,late)').order('due')); return t.map(x => ({ ...x, mine: (x.task_attempts || []).find(a => a.student_id === uid) || null })) },
-    async createTask(t) { ok(await sb.from('tasks').insert(t)) },
+    async createTask(t) { const r = ok(await sb.from('tasks').insert(t).select('id').single()); await this.notify('task', r.id) },
     async deleteTask(id) { ok(await sb.from('tasks').delete().eq('id', id)) },
     async taskStart(id) { return ok(await sb.rpc('task_start', { p_task: id })) },
     async taskSubmit(id, n, k) { return ok(await sb.rpc('task_submit', { p_task: id, p_n: n, p_ok: k })) },
-    async sendMessage(kind, target, title, body) { ok(await sb.rpc('send_message', { p_kind: kind, p_target: target, p_title: title, p_body: body })) },
+    async sendMessage(kind, target, title, body) { const id = ok(await sb.rpc('send_message', { p_kind: kind, p_target: target, p_title: title, p_body: body })); await this.notify('message', id) },
     async sent() { const m = ok(await sb.from('messages').select('*, message_recipients(read_at)').order('created_at', { ascending: false })); return m.map(x => ({ ...x, total: x.message_recipients.length, read: x.message_recipients.filter(r => r.read_at).length })) },
     async deleteMessage(id) { ok(await sb.from('messages').delete().eq('id', id)) },
     async inbox(uid) { const r = ok(await sb.from('message_recipients').select('read_at, messages(id,title,body,created_at)').eq('student_id', uid)); return r.map(x => ({ ...x.messages, read: !!x.read_at })).sort((a, b) => a.created_at < b.created_at ? 1 : -1) },
@@ -160,6 +183,7 @@ function demoApi() {
     async signIn(email, pass) { const u = S.users.find(u => u.email === email && u.pass === pass); if (!u) throw new Error('Неверная почта или пароль'); S.cur = u.id; save() },
     async signOut() { S.cur = null; save() },
     async resetPassword() { throw new Error('В пробном режиме восстановление пароля недоступно') },
+    async providers() { return {} }, async signInGoogle() { throw new Error('В пробном режиме вход через Google недоступен') }, async pushSave() { }, async pushDrop() { }, async pushTest() { }, async notify() { },
     async setPassword() { throw new Error('В пробном режиме недоступно') },
     onRecovery() { },
     async me(id) { return pub(prof(id)) },
@@ -268,7 +292,7 @@ async function boot() {
   try {
     D.user = await API.session();
     if (!D.user) { render(); return }
-    D.me = await API.me(D.user.id);
+    D.me = await API.me(D.user.id); pushSync().catch(() => { });
     if (!D.idx[1]) D.idx = await (await fetch('content/index.json?v=' + VER)).json();
     if (isT()) { D.groups = await API.groups(D.me.id); if (!U.grp && D.groups[0]) U.grp = D.groups[0].id; if (U.grp) { await loadMembers(); D.tasks = await API.tasks(U.grp) } D.sent = await API.sent(); if (!['groups', 'progress', 'exam', 'lessons', 'tasks', 'messages'].includes(U.tab)) U.tab = 'groups' }
     else { D.group = await API.myGroup(D.me.id); D.prog = await API.progress(D.me.id); await Promise.all([...new Set(D.prog.map(p => p.level))].map(loadLevel)); await refreshSrs(); D.dailyDone = await API.dailyDone(D.me.id); D.tasks = await API.myTasks(D.me.id); D.inbox = await API.inbox(D.me.id); if (D.group) D.board = await API.board(U.period) }
@@ -344,6 +368,7 @@ function authView() {
    <div><label for="a-email">Почта</label><input type="email" id="a-email" required autocomplete="email"></div>
    <div><label for="a-pass">Пароль${reg ? ' (не меньше 6 символов)' : ''}</label><input type="password" id="a-pass" minlength="6" required autocomplete="${reg ? 'new-password' : 'current-password'}"></div>
    <div class="err">${esc(U.authErr)}</div><button class="btn" type="submit">${reg ? 'Зарегистрироваться' : 'Войти'}</button></form>
+   ${!U.google ? '' : `<p class="mut small" style="text-align:center;margin:12px 0 8px">или</p><button type="button" class="btn alt" data-google="1" style="width:100%;display:flex;align-items:center;justify-content:center;gap:10px"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.6l6.7-6.7C35.6 2.6 30.2 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.8 6.1C12.2 13.6 17.6 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.500-4.8 7.200l7.500 5.800c4.400-4.100 7.100-10.100 7.100-17.500z"/><path fill="#FBBC05" d="M10.4 28.700c-.5-1.500-.8-3.100-.8-4.700s.3-3.200.8-4.700l-7.800-6.100C.9 16.500 0 20.100 0 24s.9 7.500 2.600 10.800l7.800-6.100z"/><path fill="#34A853" d="M24 48c6.200 0 11.500-2.100 15.300-5.600l-7.500-5.800c-2.100 1.400-4.700 2.200-7.800 2.200-6.400 0-11.800-4.100-13.600-9.800l-7.800 6.100C6.500 42.600 14.600 48 24 48z"/></svg>${reg ? 'Зарегистрироваться через Google' : 'Войти через Google'}</button>`}
    ${reg ? '' : '<p style="text-align:center"><button class="chip" data-auth="forgot">Забыли пароль?</button></p>'}
    ${DEMO ? '<p class="mut small" style="text-align:center">Пробный режим: первый зарегистрированный становится учителем.</p>' : ''}</div>`;
 }
@@ -752,6 +777,8 @@ document.addEventListener('click', async e => {
     else if (d.sec) { U.sec = d.sec; const v = visGroups(); if (v.length && !v.some(g => g.id === U.grp)) { U.grp = v[0].id; U.edit = null; await loadMembers(); D.tasks = await API.tasks(U.grp) } render() }
     else if (d.copy) { const txt = `Изучение арабского языка (нахв и сарф): ${location.origin + location.pathname}\nКод группы: ${d.copy}`; try { await navigator.clipboard.writeText(txt); toast('Приглашение скопировано') } catch (x) { toast('Код группы: ' + d.copy) } }
     else if (d.auth) { U.auth = d.auth; U.authErr = ''; render() }
+    else if (d.google) await API.signInGoogle();
+    else if (d.push) { try { if (d.push === 'on') { await pushOn(); toast('Уведомления включены — сейчас придёт пробное') } else { await pushOff(); toast('Уведомления выключены') } } catch (x) { toast(x.message || 'Не удалось изменить уведомления') } if (document.querySelector('.thov')) openTheme() }
     else if (d.open) { const [lv, n] = d.open.split(':').map(Number); await loadLevel(lv); U.course = LV(lv).c; U.level = lv; U.lesson = [lv, n]; render() }
     else if (d.course != null) { U.course = d.course || null; U.level = null; U.lesson = null; U.tab = 'lessons'; render() }
     else if (d.level != null) { U.level = +d.level || null; render() }
@@ -783,7 +810,7 @@ document.addEventListener('click', async e => {
     else if (d.act === 'next') { if (Q.quiet && Q.ans == null) commitQuiet(); if (Q.at + 1 < Q.list.length) { Q.at++; Q.ans = null; Q.pick = null; drawQ() } else finish() }
     else if (d.act === 'close' && Q?.kind === 'task') { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = '✓'; toast('Попытка одна. Нажмите ещё раз — результат будет засчитан как есть'); return } await finish() }
     else if (d.act === 'close') { if (Q && Q.at > 0 && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = '✓'; b.title = 'Нажмите ещё раз: результат не сохранится'; toast('Нажмите ещё раз, чтобы прервать — результат не сохранится'); return } Q = null; $('ov').classList.remove('show'); $('ov').innerHTML = ''; render() }
-    else if (b.id === 'logout' || b.id === 'logout2') { await API.signOut(); Object.assign(D, { user: null, me: null, group: null, prog: [], srs: { due: [], dueN: 0, total: 0 }, plan: null, tasks: [], inbox: [], sent: [], members: [], groups: [] }); U.grp = null; U.edit = null; U.tab = 'home'; U.auth = 'login'; U.lesson = null; U.course = null; U.level = null; render() }
+    else if (b.id === 'logout' || b.id === 'logout2') { try { const s = PUSH_OK && await pushSub(); if (s) await API.pushDrop(s.endpoint) } catch (x) { } await API.signOut(); Object.assign(D, { user: null, me: null, group: null, prog: [], srs: { due: [], dueN: 0, total: 0 }, plan: null, tasks: [], inbox: [], sent: [], members: [], groups: [] }); U.grp = null; U.edit = null; U.tab = 'home'; U.auth = 'login'; U.lesson = null; U.course = null; U.level = null; render() }
   } catch (x) { fail(x) }
 });
 document.addEventListener('submit', async e => {
@@ -824,3 +851,5 @@ document.addEventListener('click', e => { if (e.target.classList?.contains('thov
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeTheme() });
 API.onRecovery(() => { U.recover = true; render() });
 boot();
+// кнопка «Войти через Google» появляется, только если этот способ входа включён в Supabase
+API.providers().then(x => { U.google = !!x.google; if (U.google && !D.user) render() });
