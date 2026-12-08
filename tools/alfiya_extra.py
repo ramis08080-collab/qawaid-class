@@ -127,6 +127,15 @@ def auto_drills(l):
         ru = t['ru'].strip().rstrip('.')
         if len(ru) <= 60 and ru not in {x[1] for x in ts} and t['ar'] not in {x[0] for x in ts}: ts.append([t['ar'], ru])
     if len(ts) >= 4: out.append({'t': 'pairs', 'title': 'Термин — значение', 'items': ts})
+    if not out:   # мало слов и мало коротких определений: собираем вместе; затем — «термин — русское название»
+        mix = ws + [x for x in ts if x[0] not in {y[0] for y in ws} and x[1] not in {y[1] for y in ws}]
+        if len(mix) >= 4: out.append({'t': 'pairs', 'title': 'Слово или термин — значение', 'items': mix})
+    if not out:
+        nm = list(mix)
+        for t in l.get('terms') or []:
+            head = re.split(r'[:—(]', t['ru'], maxsplit=1)[0].strip().rstrip('.')
+            if 2 <= len(head) <= 45 and t['ar'] not in {x[0] for x in nm} and head not in {x[1] for x in nm}: nm.append([t['ar'], head])
+        if len(nm) >= 4: out.append({'t': 'pairs', 'title': 'Термин — название', 'items': nm})
     return out
 
 def main():
