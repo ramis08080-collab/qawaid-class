@@ -26,7 +26,7 @@ const LEVELS = [
 const LV = n => LEVELS.find(L => L.n === n);
 const CR = id => COURSES.find(c => c.id === id);
 const lvName = n => { const L = LV(n); return L ? `${CR(L.c).title} · уровень ${L.num}` : 'Уровень ' + n };
-const VER = 89;
+const VER = 90;
 
 /* ===== утилиты ===== */
 const $ = id => document.getElementById(id);
@@ -177,7 +177,7 @@ function demoApi() {
       if ((Date.now() - s.at) / 1000 < n * 1.5) { save(); throw new Error('Слишком быстро — ответы не засчитаны') }
       const sc = Math.round(k * 100 / n);
       let r = S.prog.find(p => p.student_id === u && p.level === level && p.lesson === lesson);
-      if (kind === 'test' && (level <= 4 || level >= 21) && !fin && !r?.passed && (r?.practice_best || 0) < 70) throw new Error('Сначала пройдите упражнения этого урока на 70%');
+      if (kind === 'test' && (level <= 4 || level === 13 || level >= 21) && !fin && !r?.passed && (r?.practice_best || 0) < 70) throw new Error('Сначала пройдите упражнения этого урока на 70%');
       if (!r) { r = { student_id: u, level, lesson, best: 0, passed: false, attempts: 0, practiced: 0, practice_best: 0 }; S.prog.push(r) }
       const was = r.passed; let got = 0;
       if (kind === 'practice') { r.practiced += k; r.practice_best = Math.max(r.practice_best || 0, sc); const done = S.xp.filter(x => x.student_id === u && x.day === today() && x.source === 'practice' && x.ref === ref).reduce((a, x) => a + x.amount, 0); got = Math.min(k, Math.max(0, 30 - done)); grant(u, 'practice', ref, got) }
@@ -586,7 +586,7 @@ async function startDaily() {
   $('ov').classList.add('show'); drawQ();
 }
 /* ===== сарф: карточки терминов, корень, таблица спряжения ===== */
-const isSarf = lv => (lv >= 1 && lv <= 4) || (lv >= 21 && lv <= 23);   // сарф и баляга: упражнения → тест, карточки, пары, группы
+const isSarf = lv => (lv >= 1 && lv <= 4) || lv === 13 || (lv >= 21 && lv <= 23);   // сарф и баляга: упражнения → тест, карточки, пары, группы
 const PRACT = 70;   // сарф: тест открывается после упражнений с таким процентом
 const testOpen = (lv, n) => { if (!isSarf(lv) || isT()) return true; const p = pr(lv, n), l = D.content[lv]?.lessons.find(x => x.n === n); return !!(l?.final || p?.passed || (p?.practice_best || 0) >= PRACT) };
 const bare = s => s.replace(/[ً-ْٰـ]/g, '');
