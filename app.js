@@ -5,10 +5,11 @@
 // Адрес проекта Supabase и его публичный (publishable) ключ. Ключ не секретный: доступ к данным ограничен правилами RLS в базе.
 const CFG = { url: 'https://upfurxwckioqcsqsqpjn.supabase.co', key: 'sb_publishable_G5Cq3aNFfcRiofdgsuo6yw_kc4iHM8_' };
 const DEMO = !CFG.url || new URLSearchParams(location.search).has('demo');   // ?demo — пробный режим: данные только в браузере
-/* Коды уровней: сарф — 1–4, нахв — 11–13 (10 + номер). Этот код хранится в прогрессе и заданиях. */
+/* Коды уровней: сарф — 1–4, нахв — 11–13 (10 + номер), баляга — 21–23 (20 + номер). Этот код хранится в прогрессе и заданиях. */
 const COURSES = [
   { id: 'nahw', title: 'Нахв', sub: 'синтаксис', ar: 'النَّحْوُ' },
   { id: 'sarf', title: 'Сарф', sub: 'морфология', ar: 'الصَّرْفُ' },
+  { id: 'balagha', title: 'Баляга', sub: 'красноречие', ar: 'البَلَاغَةُ' },
 ];
 const LEVELS = [
   { n: 11, c: 'nahw', num: 1, title: 'Основы синтаксиса', book: '«الآجرومية» Ибн Аджуррума', file: 'content/nahw1.json' },
@@ -18,11 +19,12 @@ const LEVELS = [
   { n: 2, c: 'sarf', num: 2, title: 'Производные породы и имена', book: '«المفتاح في الصرف» аль-Джурджани', file: 'content/level2.json' },
   { n: 3, c: 'sarf', num: 3, title: 'Слабые глаголы', book: '«مراح الأرواح»', file: 'content/level3.json' },
   { n: 4, c: 'sarf', num: 4, title: 'Итоговый: весь сарф', book: '«شذا العرف» + «لامية الأفعال»', file: 'content/level4.json' },
+  { n: 21, c: 'balagha', num: 1, title: 'Вводный курс', book: '«مائة المعاني والبيان» Ибн аш-Шихны', file: 'content/balagha1.json' },
 ];
 const LV = n => LEVELS.find(L => L.n === n);
 const CR = id => COURSES.find(c => c.id === id);
 const lvName = n => { const L = LV(n); return L ? `${CR(L.c).title} · уровень ${L.num}` : 'Уровень ' + n };
-const VER = 31;
+const VER = 32;
 
 /* ===== утилиты ===== */
 const $ = id => document.getElementById(id);
@@ -173,7 +175,7 @@ function demoApi() {
       if ((Date.now() - s.at) / 1000 < n * 1.5) { save(); throw new Error('Слишком быстро — ответы не засчитаны') }
       const sc = Math.round(k * 100 / n);
       let r = S.prog.find(p => p.student_id === u && p.level === level && p.lesson === lesson);
-      if (kind === 'test' && level <= 4 && !fin && !r?.passed && (r?.practice_best || 0) < 70) throw new Error('Сначала пройдите упражнения этого урока на 70%');
+      if (kind === 'test' && (level <= 4 || level >= 21) && !fin && !r?.passed && (r?.practice_best || 0) < 70) throw new Error('Сначала пройдите упражнения этого урока на 70%');
       if (!r) { r = { student_id: u, level, lesson, best: 0, passed: false, attempts: 0, practiced: 0, practice_best: 0 }; S.prog.push(r) }
       const was = r.passed; let got = 0;
       if (kind === 'practice') { r.practiced += k; r.practice_best = Math.max(r.practice_best || 0, sc); const done = S.xp.filter(x => x.student_id === u && x.day === today() && x.source === 'practice' && x.ref === ref).reduce((a, x) => a + x.amount, 0); got = Math.min(k, Math.max(0, 30 - done)); grant(u, 'practice', ref, got) }
@@ -500,7 +502,7 @@ function lessonView() {
   const [lv, n] = U.lesson, c = D.content[lv], l = c.lessons.find(x => x.n === n), p = pr(lv, n);
   const tables = (l.tables || []).map(t => `<div class="card scroll" style="margin-top:14px"><h3>${arw(t.title)}</h3><table><thead><tr>${t.head.map(h => `<th>${arw(h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map(r => `<tr>${r.map(x => `<td class="${isAr(x) ? 'ar tcell' : ''}">${isAr(x) ? esc(x) : arw(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`).join('');
   const ayat = (l.ayat || []).length ? `<div class="card" style="margin-top:14px"><h3>Из Корана <span class="mut small" style="font-weight:600">· чтение Хафса от Асыма</span></h3>${l.ayat.map(a => `<div class="ayah"><div class="ar">﴿${esc(a.text)}﴾</div><div class="mut small">${esc(a.sura)} (${a.sura_no}), ${a.ayah}${a.meaning ? ` · смысл: «${esc(a.meaning)}»` : ''}</div>${a.note ? `<div class="small"><b>${arw(a.note)}</b></div>` : ''}</div>`).join('')}</div>` : '';
-  const vhead = v => v.source.includes('لامية') ? 'Из «Ламийи» <span class="mut small" style="font-weight:600">· дополнительно, без заучивания</span>' : v.source.includes('شذا') ? 'Из «Шазы»' : v.source.includes('المفتاح') ? 'Из «Мифтаха»' : v.source.includes('مراح') ? 'Из «Мараха»' : 'Из «Бакуры»';
+  const vhead = v => v.source.includes('مائة المعاني') ? 'Из «Ста байтов» <span class="mut small" style="font-weight:600">· читать и разбирать, наизусть не учить</span>' : v.source.includes('لامية') ? 'Из «Ламийи» <span class="mut small" style="font-weight:600">· дополнительно, без заучивания</span>' : v.source.includes('شذا') ? 'Из «Шазы»' : v.source.includes('المفتاح') ? 'Из «Мифтаха»' : v.source.includes('مراح') ? 'Из «Мараха»' : 'Из «Бакуры»';
   const bayt = m => typeof m === 'string' ? `<div class="ar verse">${esc(m.replace(' ... ', ' ۞ '))}</div>` : `<div class="bayt"><div class="ar verse">${esc(m.ar.replace(' ... ', ' ۞ '))}</div><p class="bm"><b>Смысл:</b> ${arw(m.ru)}</p>${(m.words || []).length ? `<p class="bw">${m.words.map(w => `<span><span class="ar">${esc(w[0])}</span> — ${esc(w[1])}</span>`).join('')}</p>` : ''}</div>`;
   const vs = [].concat(l.verses || []).map(v => `<div class="card" style="margin-top:14px"><h3>${vhead(v)}</h3>${v.lines.map(bayt).join('')}<p class="mut small">${arw(v.note)}<br>${arw(v.source)}</p></div>`).join('');
   const sharh = (l.sharh || []).length ? `<div class="card" style="margin-top:14px"><h3>Шарх урока</h3>${l.sharh.map((x, i) => `<details class="sh"${i === 0 ? ' open' : ''}><summary>${arw(x.title)}</summary>${x.matn.map(bayt).join('')}${x.body.map(t => `<p>${arw(t)}</p>`).join('')}${x.src ? `<p class="mut small">${arw(x.src)}</p>` : ''}</details>`).join('')}</div>` : '';
@@ -582,7 +584,7 @@ async function startDaily() {
   $('ov').classList.add('show'); drawQ();
 }
 /* ===== сарф: карточки терминов, корень, таблица спряжения ===== */
-const isSarf = lv => lv >= 1 && lv <= 4;
+const isSarf = lv => (lv >= 1 && lv <= 4) || (lv >= 21 && lv <= 23);   // сарф и баляга: упражнения → тест, карточки, пары, группы
 const PRACT = 70;   // сарф: тест открывается после упражнений с таким процентом
 const testOpen = (lv, n) => { if (!isSarf(lv) || isT()) return true; const p = pr(lv, n), l = D.content[lv]?.lessons.find(x => x.n === n); return !!(l?.final || p?.passed || (p?.practice_best || 0) >= PRACT) };
 const bare = s => s.replace(/[ً-ْٰـ]/g, '');
@@ -628,8 +630,8 @@ const covered = (lv, l) => { const ls = D.content[lv].lessons, prev = ls.filter(
 function drawPairs(q) {
   const done = Q.ans != null;
   $('ov').innerHTML = `<div class="qz">${qtop()}<div class="qask">${arw(q.title)}</div>
-   <div class="pairs" dir="rtl"><div>${q.left.map((w, i) => `<button class="opt ar ${q.done.includes(w) ? (q.bad.includes(w) ? 'wrong' : 'good') : q.sel === i ? 'sel' : ''} ${q.miss && q.miss[0] === i ? 'wrong' : ''}" data-pl="${i}" ${q.done.includes(w) ? 'disabled' : ''}>${esc(w)}</button>`).join('')}</div>
-   <div>${q.right.map((w, i) => `<button class="opt ar ${q.done.some(x => q.map[x] === w) ? 'good' : ''} ${q.miss && q.miss[1] === i ? 'wrong' : ''}" data-pr="${i}" ${q.done.some(x => q.map[x] === w) ? 'disabled' : ''}>${esc(w)}</button>`).join('')}</div></div>
+   <div class="pairs" dir="rtl"><div>${q.left.map((w, i) => `<button class="opt ${isAr(w) ? 'ar' : ''} ${q.done.includes(w) ? (q.bad.includes(w) ? 'wrong' : 'good') : q.sel === i ? 'sel' : ''} ${q.miss && q.miss[0] === i ? 'wrong' : ''}" data-pl="${i}" ${q.done.includes(w) ? 'disabled' : ''}>${esc(w)}</button>`).join('')}</div>
+   <div>${q.right.map((w, i) => `<button class="opt ${isAr(w) ? 'ar' : ''} ${q.done.some(x => q.map[x] === w) ? 'good' : ''} ${q.miss && q.miss[1] === i ? 'wrong' : ''}" data-pr="${i}" ${q.done.some(x => q.map[x] === w) ? 'disabled' : ''}>${esc(w)}</button>`).join('')}</div></div>
    <div class="fb">${done ? `<div class="fbbox ${q.bad.length ? 'w' : 'g'}">${q.bad.length ? 'Красным отмечены слова, где была ошибка.' : 'Все пары собраны без ошибок!'}</div>${nextBtn()}` : `<p class="mut small" style="text-align:center">Нажмите слово, затем его пару.</p>`}</div></div>`;
 }
 function pairTap(side, i) {
@@ -643,7 +645,7 @@ function pairTap(side, i) {
 function drawSort(q) {
   const done = Q.ans != null, it = q.items[q.cur];
   $('ov').innerHTML = `<div class="qz">${qtop()}<div class="qask">${arw(q.title)}${done ? '' : ` · ${q.cur + 1} из ${q.items.length}`}</div>
-   ${done ? `<div class="sres">${q.items.map((x, i) => `<div class="${q.bad[i] ? 'bad' : 'good'}"><span class="ar">${esc(x[0])}</span><span class="${isAr(q.groups[x[1]]) ? 'ar' : 'small'}">${esc(q.groups[x[1]])}</span></div>`).join('')}</div>` : `<div class="ar qbig" style="font-size:clamp(32px,8vw,48px)">${esc(it[0])}</div><div class="bank two" dir="${isAr(q.groups[0]) ? 'rtl' : 'ltr'}">${q.groups.map((g, i) => `<button class="opt ${isAr(g) ? 'ar' : ''} ${q.miss === i ? 'wrong' : ''}" data-sg="${i}">${esc(g)}</button>`).join('')}</div>`}
+   ${done ? `<div class="sres">${q.items.map((x, i) => `<div class="${q.bad[i] ? 'bad' : 'good'}"><span class="${isAr(x[0]) ? 'ar' : 'small'}">${esc(x[0])}</span><span class="${isAr(q.groups[x[1]]) ? 'ar' : 'small'}">${esc(q.groups[x[1]])}</span></div>`).join('')}</div>` : `<div class="${isAr(it[0]) ? 'ar ' : ''}qbig" style="font-size:${isAr(it[0]) ? 'clamp(32px,8vw,48px)' : '22px;font-weight:700;line-height:1.35'}">${esc(it[0])}</div><div class="bank two" dir="${isAr(q.groups[0]) ? 'rtl' : 'ltr'}">${q.groups.map((g, i) => `<button class="opt ${isAr(g) ? 'ar' : ''} ${q.miss === i ? 'wrong' : ''}" data-sg="${i}">${esc(g)}</button>`).join('')}</div>`}
    <div class="fb">${done ? `<div class="fbbox ${q.bad.some(Boolean) ? 'w' : 'g'}">${q.bad.some(Boolean) ? 'Красным отмечены глаголы, где была ошибка.' : 'Всё разложено без ошибок!'}</div>${nextBtn()}` : ''}</div></div>`;
 }
 function sortTap(i) {

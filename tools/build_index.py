@@ -3,7 +3,7 @@
 Нахв приходит из nahw/content/levelN.json (ветка курса синтаксиса). Для учеников из него убираются поля
 только для учителя (review_notes, howto, meta.pages, src, key) и углублённые вопросы (deep_questions):
 по решению учителя они в тесты и экзамены по умолчанию не входят.
-Коды уровней: сарф — 1–4, нахв — 11–13 (10 + номер уровня). Эти же коды хранятся в базе в поле level.
+Коды уровней: сарф — 1–4, нахв — 11–13 (10 + номер уровня), баляга — 21–23 (20 + номер уровня). Эти же коды хранятся в базе в поле level.
 """
 import json, os
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -28,5 +28,7 @@ for n in (1, 2, 3):
             ids.add(q['id'])
         assert len(l['questions']) >= l['test_n'], (n, l['n'])
     W(f'content/nahw{n}.json', d); add(10 + n, d)
+for n in (1, 2, 3):
+    if os.path.exists(os.path.join(R, f'content/balagha{n}.json')): add(20 + n, J(f'content/balagha{n}.json'))
 W('content/index.json', idx)
 for k, v in idx.items(): print(k, len(v['lessons']))
