@@ -15,7 +15,7 @@ const COURSES = [
 const LEVELS = [
   { n: 11, c: 'nahw', num: 1, title: 'Основы синтаксиса', book: '«الآجرومية» Ибн Аджуррума', file: 'content/nahw1.json' },
   { n: 12, c: 'nahw', num: 2, title: 'Средний уровень', book: '«قطر الندى وبل الصدى» Ибн Хишама', file: 'content/nahw2.json' },
-  { n: 13, c: 'nahw', num: 3, title: '«Альфия», тома 1–2', book: '«ألفية ابن مالك» с шархом Ибн Усаймина', file: 'content/nahw3.json' },
+  { n: 13, c: 'nahw', num: 3, title: '«Альфия» полностью', book: '«ألفية ابن مالك» с шархом Ибн Усаймина', file: 'content/nahw3.json' },
   { n: 1, c: 'sarf', num: 1, title: 'Основа: правильный глагол', book: '«باكورة التعريف»', file: 'content/level1.json' },
   { n: 2, c: 'sarf', num: 2, title: 'Производные породы и имена', book: '«المفتاح في الصرف» аль-Джурджани', file: 'content/level2.json' },
   { n: 3, c: 'sarf', num: 3, title: 'Слабые глаголы', book: '«مراح الأرواح»', file: 'content/level3.json' },
@@ -27,7 +27,7 @@ const LEVELS = [
 const LV = n => LEVELS.find(L => L.n === n);
 const CR = id => COURSES.find(c => c.id === id);
 const lvName = n => { const L = LV(n); return L ? `${CR(L.c).title} · уровень ${L.num}` : 'Уровень ' + n };
-const VER = 105;
+const VER = 106;
 
 /* ===== утилиты ===== */
 const $ = id => document.getElementById(id);
