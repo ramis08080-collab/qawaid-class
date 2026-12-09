@@ -27,7 +27,7 @@ const LEVELS = [
 const LV = n => LEVELS.find(L => L.n === n);
 const CR = id => COURSES.find(c => c.id === id);
 const lvName = n => { const L = LV(n); return L ? `${CR(L.c).title} · уровень ${L.num}` : 'Уровень ' + n };
-const VER = 104;
+const VER = 105;
 
 /* ===== утилиты ===== */
 const $ = id => document.getElementById(id);
